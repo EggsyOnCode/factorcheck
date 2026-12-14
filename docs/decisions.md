@@ -272,3 +272,23 @@ Consequences: FR-ALR-02, `Alert` DTO.
 Context: D-04 needs a component to reject the append. Detection is a business rule (I4), and SRS 7.3 forbids business rules in adapters. The earlier provisional text put it in the `taglog` adapter.
 Decision: detection lives in the domain `TagLog` aggregate (`Append` and `ActiveFor`), run by the app inside the per-program serialized append (NFR-06). The `taglog` adapter only stores leaves and serves proofs. The domain returns a registry error carrying the winning leaf index and the tree size at rejection; the app builds the DuplicateDetected event with `now` from the Clock. A replay of a rejected append (same idempotency key, NFR-07) returns the same rejection and writes no leaf. The winning factor receives the attempt time (D-04).
 Consequences: the Stage 0 freeze item "`TagLogStore::append` error variant carrying the winning leaf index" (D-04) becomes a domain registry error; `TagLogStore` has no duplicate variant. Lanes L2b and L4a updated in `docs/plan.md`.
+
+---
+
+## D-32: Typed config lives in its own crate; defaults not fixed by the SRS; trace schema  (PROVISIONAL)
+Context: NFR-13 requires one typed config, but SRS 6.2 has no crate for it. The config must be usable by bin and adapters, and by app (which may not depend on adapters, rule 3). The plan names defaults for most keys but not `concentration_limit`, the rate-limit window, or the config units. S0a owns `docs/trace-deferred.yaml` and `scripts/trace.sh` while S0b owns the `trace-deferred.yaml` schema.
+Decision:
+- Typed config and loader live in `crates/config` (package `factorcheck-config`, depends on no workspace crate; layer: neither domain nor adapter). YAML format, one file, unknown keys rejected at every level, absent keys default, validation at load.
+- Units and defaults: `evidence_freshness_secs` 86400; `remittance_window_business_days` 5; `rate_limit {max_requests 1000, window_secs 3600}`; `anchor {period_secs 600, max_leaves 1000}`; `disclosure_buckets_bp` [500, 2000, 5000] (inclusive upper bounds, D-10); `roll_forward_tolerance` 0; `min_grade` A; `intent_expiry_secs` 600 (validated <= 600 by FR-REG-05); `concentration_limit {per_customer_bp}` default 10000 (non-binding until a program sets it; SRS gives no number); `features {interactive_zktls, nitro, dev_dealer, accept_simulated_enclave}` all false.
+- `docs/trace-deferred.yaml` schema until S0b freezes it: `deferred: [{id, reason, target_stage}]`. `make trace` is report-only at Stage 0 (prints MISSING, exits 0); `make trace-strict` fails on any MISSING. Scenario IDs are `S01..S13`; scenario 6 and FR-REC-02 are listed as deferred (real-attestation parts) per plan.
+Consequences: NFR-13, FR-REG-05, D-10, D-11. S0b's "config key list" must match these keys. Rule 3 permits app -> config. Open owner question: confirm `concentration_limit` default 10000 and crate placement.
+
+## D-33: Clock adapters expose millisecond methods until the Clock port exists  (PROVISIONAL)
+Context: `adapters/clock` (systemclock, fakeclock) is owned by S0a but the `Clock` trait and `Instant` value object are frozen by S0b / L1a in parallel.
+Decision: S0a clocks expose inherent `now_millis() -> i64` (UTC ms, SRS 1.4); `FakeClock` clones share one cell (`set_millis`, `advance_millis`, saturating). The `impl Clock` is added when `crates/ports` lands, without changing these methods.
+Consequences: no Stage 0 frozen interface changes; S0b must keep `Clock::now(&self) -> Instant` (SRS 7.2).
+
+## D-34: archtest rule set beyond SRS 6.3 text  (PROVISIONAL)
+Context: SRS 6.3 rules 1 to 4 are partly source-level or vague ("any networking crate", "allowlist"); D-24, D-27 and NFR-04 add checks.
+Decision: archtest identifies layers by workspace-relative directory, checks: domain deps (normal {sha2, thiserror}; dev adds {proptest, testkit}); context modules not using each other (source scan of `crates/domain/src`, rule 1 second sentence and rule 2's static half); app has no adapter dependency of any kind directly, nor transitively over normal edges (tests reach adapters only through testkit); enclave workspace deps only {domain, voprf-threshold} (plus testkit as dev) and no networking crate transitively (vsock allowed); voprf-threshold deps only {voprf, curve25519-dalek, sha2}; testkit dev-only; crypto allowlist (NFR-04); no HashMap/HashSet in domain sources (NFR-02). Adding an allowed crate (for example the HPKE crate of D-10) is a decision that edits the allowlist.
+Consequences: NFR-02, NFR-04, D-24, D-27.

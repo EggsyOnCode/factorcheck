@@ -1,0 +1,8 @@
+target/
+/out/
+*.swp
+.env
+.env.*
+contracts/cache/
+contracts/out/
+contracts/broadcast/*/31337/

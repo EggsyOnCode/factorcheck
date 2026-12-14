@@ -1,0 +1,274 @@
+# FactorCheck decision log
+
+Format: one entry per decision. CONFIRMED means the user accepted it. PROVISIONAL means an agent made it and the user has not yet confirmed it. Amendments appear in `docs/srs.md` tagged `[AMENDED D-xx]`.
+
+## Index: planner question to decision
+
+| Q | D | Q | D | Q | D |
+| --- | --- | --- | --- | --- | --- |
+| Q1 | D-01 | Q16 | D-06 | Q31 | D-14 |
+| Q2 | D-01 | Q17 | D-06 | Q32 | D-15 |
+| Q3 | D-01 | Q18 | D-06 | Q33 | D-15 |
+| Q4 | D-01 | Q19 | D-07 | Q34 | D-15 |
+| Q5 | D-02 | Q20 | D-08 | Q35 | D-16 |
+| Q6 | D-02 | Q21 | D-07 | Q36 | D-17 |
+| Q7 | D-02 | Q22 | D-09 | Q37 | D-18 |
+| Q8 | D-03 | Q23 | D-10 | Q38 | D-19 |
+| Q9 | D-04 | Q24 | D-10 | Q39 | D-20 |
+| Q10 | D-03 | Q25 | D-10 | Q40 | D-21 |
+| Q11 | D-03 | Q26 | D-11 | Q41 | D-19 |
+| Q12 | D-05 | Q27 | D-12 | Q42 | D-22 |
+| Q13 | D-05 | Q28 | D-13 | Q43 | D-23 |
+| Q14 | D-05 | Q29 | D-14 | Q44 | D-24 |
+| Q15 | D-05 | Q30 | D-14 | Q45 | D-18 |
+| user request | D-31 | | | | |
+
+D-25 to D-30 were raised while writing this log and were later CONFIRMED by the user. D-31 (project rename) is a CONFIRMED user request.
+
+---
+
+## D-01: Numeric rules, identifiers and value objects  (CONFIRMED)
+Covers Q1, Q2, Q3, Q4.
+Context: §1.4 rounding "favor detection" is undefined for ratios, buckets and attributable amounts (I8, I9, FR-FIN-05, FR-REC-06). FR-REC-06 uses a "customer pseudonym" that no value object defines. CustomerId (§3.3) equality "on both" and Money negativity are underspecified.
+Decision:
+- All ratio maths is integer. I8 and I9 compare `floor(customer-side)` to `ceil(factor-side)`. The bucket ratio is `breach * 10000 / base`, rounded up, with base = approved-unpaid (customer-side).
+- `CustomerPseudonym` is a 16-byte per-program HMAC of CustomerId, a new value object.
+- Attributable paid amount for a purchase = `paid * face / invoice_approved`, integer, factor side rounded up. One owning factor per invoice key at a time (I4).
+- `CustomerId` is `{kind: Ein|Duns, digits: [u8;9]}`, digits only, no checksum validation.
+- `Money` is non-negative (`MoneyError::Negative`). Signed deltas use a separate checked type where needed. A currency mismatch is an error.
+Consequences: §1.4, §3.3 (adds CustomerPseudonym), FR-REC-06, I8, I9. Lane L1a owns the value objects. Stage 0 freezes the types.
+
+## D-02: Invoice fact ordering, key encoding, normalization schema  (CONFIRMED)
+Covers Q5, Q6, Q7.
+Context: §3.2 ApplyCustomerFact, FR-INV-06 (status regression), FR-INV-02 (profiles), FR-INV-03 (key derivation byte encoding), I1.
+Decision:
+- Status order: Unknown < Received < Approved < Scheduled < PartiallyPaid < Paid. Rejected and Credited are reachable from any status. Moving down the order is `ErrStatusRegression` unless via credit note or rejection. Rejected is terminal.
+- A lower-grade fact is silently ignored. An equal-grade fact applies only if its `captured_at` is strictly newer. An older one is ignored with no error.
+- `customer_id` in the key preimage is an ASCII kind byte ('E' or 'D') followed by 9 ASCII digits. Stage 0 vectors freeze the digest. Vectors are produced by an independent reference script kept in the repo.
+- Profile YAML schema `{customer_id, version, transforms: [{op, args}]}`. `op` is one of trim, uppercase, strip_leading_zeros, remove_separators, regex_replace. Separator set `- _ . / space`. Regex dialect is the Rust `regex` crate (no look-around). File name `config/normalization/<customer-slug>@<version>.yaml`. Unknown op or unknown key fails at load.
+Consequences: §3.2, FR-INV-02, FR-INV-03, FR-INV-06; test vectors in `testdata/vectors/`.
+
+## D-03: Purchase lifecycle details and evidence staleness  (CONFIRMED)
+Covers Q8, Q10, Q11.
+Context: §5.1 figure, FR-FIN-02, FR-FIN-04, FR-FIN-08, I2, I3, scenario 13, §5.2 Evidence record.
+Decision:
+- A Purchase rejected for a duplicate tag (Verified to Rejected) has no registration. `PurchaseClosed` is still raised; the registry handler is a no-op (no release leaf). The same holds for Rejected before any registration. See D-04 for what the duplicate rejection writes to the log.
+- `Activate(receipt, now)` is the Registered to Active transition; "funded" is not a separate command. `Withdraw` is allowed only from Registered and releases the registration. Verified to Registered happens on RegistrationAppended for a non-duplicate.
+- Stale evidence at activation (scenario 13) leaves the purchase in Registered and returns `ErrStaleEvidence`. It is not moved to Rejected.
+- Evidence Stale is a pure function of `captured_at`, `now`, `freshness`, evaluated lazily at read and at activation. The stored state is updated by the scheduler tick. No clock reads in aggregates.
+Consequences: §5.1, §5.2, FR-FIN-04, scenario 13. See D-25 (no auto-timeout, accepted risk).
+
+## D-04: Duplicate registrations write no leaf  (CONFIRMED, user decision, replaces planner default)
+Covers Q9.
+Context: FR-REG-04 and FR-ALR-01 as written require "both leaf indices", which implies the rejected duplicate appears in the log. I4 says at most one registration is active per tag.
+Decision (user): reject the append and write no leaf. Inactive "attempt" leaves would muddy I4 (every reader must filter them), leak a public signal of how often and when duplicate sales are tried, and are unnecessary: the loser computed the same tag, so the winning leaf plus an inclusion proof, and `factorcheck log audit` showing no later release leaf, prove the duplicate. A log operator cannot fake one to block a factor.
+Amended text, used exactly:
+> FR-REG-04. Append MUST reject a registration whose tag already has an active registration. No leaf is written. The rejection raises DuplicateDetected carrying the winning leaf index, and the later purchase cannot activate.
+> FR-ALR-01. A DuplicateDetected alert MUST give:
+> (a) the rejected factor: its own purchase ID, the tag, the winning leaf index, an inclusion proof for that leaf at the current tree size, and the tree size up to which no release leaf for it exists;
+> (b) the winning factor: the tag, its own leaf index and the time of the rejected attempt.
+> Counterparty identity MUST be revealed only if both factors opt in.
+Consequences:
+- Golden scenarios 4 and 5 must assert the tree size is unchanged after the rejected append.
+- The register/release property test (§9.3) stays as written; rejection is one of its expected outcomes.
+- Stage 0 freezes: the `DuplicateDetected` event payload (winning leaf index, tag, rejected purchase ID, attempt instant, tree size at rejection), the `Alert` DTO variants for (a) and (b), and the `TagLogStore::append` error (a registry error carrying the winning leaf index, not a leaf; detection lives in the domain per D-30, which supersedes the earlier `PortError` wording).
+- §3.4 event row and the §9.3 Registry property bullet are annotated, not reworded.
+
+## D-05: Evidence grading, source mappings and adapter DTOs  (CONFIRMED)
+Covers Q12, Q13, Q14, Q15.
+Context: FR-SRC-02, 03, 05, 06, 07, 08, 09, 10, §7.4, §3.3 EvidenceMethod.
+Decision:
+- Source types: `CustomerPortal | CustomerNetwork | SupplierSystem | Bank | FactorBook`.
+- Grade A: ZkTlsPresentation or EnclaveConnector over CustomerPortal or CustomerNetwork; SignedMessage with a verified signature. Grade B: customer-side message without provenance (including Unverified over a customer-side source). Grade C: everything on SupplierSystem; Bank and FactorBook are C unless stated. An invalid signature fails verification (EvidenceRejected); it is not downgraded.
+- Peppol codes: AB, IP, UQ, CA map to Received. RE maps to Rejected. AP maps to Approved. PD maps to Paid (pinned in D-26).
+- `SourceRecord { fact: CanonicalFact, evidence: EvidenceDraft{source_id, method, captured_at, proof_ref}, raw: Vec<u8> }`. `CanonicalFact` variants: InvoiceFact, StatusFact, CreditFact, BankFlow, FactorBookRow. Factor-book schema `schema_version: 1`, columns `purchase_id, invoice_key_ref, face_minor, outstanding_minor, receipt_date, receipt_minor`.
+- Portal config: more than 2 decimals in an amount, or an unmapped status, is an adapter error (FR-SRC-10). Unknown top-level YAML keys fail at load. `remit_to` is SHA-256 of the raw string. `redact: ["*"]` is the only supported value in the MVP.
+Consequences: FR-SRC-02, 05, 07, 09; Stage 0 freezes the DTOs and YAML schema.
+
+## D-06: Offer, rejection storage, concentration, settlement  (CONFIRMED)
+Covers Q16, Q17, Q18.
+Context: FR-FIN-01, 03, 06, 07, FR-REC-05, FR-SCN-03.
+Decision:
+- The Offer carries the invoice key in clear from supplier to that factor's node point to point. The key never appears in the public log, to other factors, or in logs.
+- ErrAmountMismatch and ErrIneligibleStatus: the Purchase is created, then moved to Rejected with a stored reason code (needed for reporting).
+- Per-factor concentration = customer outstanding / that factor's total outstanding in bp, with the new purchase included. Program-level (reconciliation) = customer outstanding across all factors / total across all factors. Both use the config `concentration_limit { per_customer_bp }`.
+- Settled when customer status is Paid and `sum(receipts) >= attributable` (D-01 rounding). A partial payment does not settle. Repurchased and Defaulted use `ClosePurchase { reason }`.
+Consequences: FR-FIN-01, 03, 06, 07.
+
+## D-07: Registration intents, quota, leaf wire format  (CONFIRMED)
+Covers Q19, Q21.
+Context: FR-REG-05, 06, 07, 08, I5.
+Decision:
+- Intent: ed25519 signature over a canonical encoding of `{factor_pseudonym, purchase_id, expiry, nonce}`. Quota window is a sliding 1h in-memory counter per operator, reset on restart. An intent that expires without an append counts one quota unit, evaluated lazily.
+- Leaf: canonical binary `{tag[32], epoch u32, type u8, ref_index u64 (0 for register), sig[64]}`. The signature is ed25519 over `"factorcheck/leaf/v1" || the preceding fields`. The pseudonym key is ed25519, registered through `register_participant`. Leaf hash is RFC 9162 `0x00 || leaf`.
+Consequences: FR-REG-05, 06, 07, 08; Stage 0 freezes the wire formats and vectors.
+
+## D-08: Threshold VOPRF boundary and halt rule  (CONFIRMED, user decision, replaces planner default)
+Covers Q20.
+Context: FR-REG-01 to 03, I5, §6.4 "no custom cryptographic primitives", NFR-04. The `voprf` crate has no threshold API. Its finalize verifies, unblinds and hashes in one call, but shares must be combined before the hash.
+Decision (user): the lane stops before writing any RFC 9497 code, except one pre-approved bounded piece. Re-implementing RFC 9497 (blinding, evaluation, proofs) is beyond what §6.4 allows.
+- Operator side: each operator runs the `voprf` crate's standard VOPRF server with its key share as the key (check for an externally supplied key constructor such as `VoprfServer::new_with_key`). Output and DLEQ proof come from the crate. Each proof is checked against that operator's share public key.
+- Pre-approved boundary, all in `crates/adapters/voprf-client/src/threshold.rs`. **Location amended by D-27:** `crates/voprf-threshold/src/`, re-exported by `voprf-client`.
+  - May be written in-house: Lagrange combination of ristretto255 points (curve25519-dalek); the RFC 9497 Finalize hash over the combined, unblinded element; DLEQ proof VERIFICATION only if the crate does not expose it separately.
+  - Must come from libraries: blinding, operator evaluation, proof generation (voprf crate); all group and scalar arithmetic (curve25519-dalek); Shamir splitting in the test-only key dealer.
+- Acceptance gates for the module: (1) whole key held by one operator gives a byte-for-byte match with the voprf crate (FR-REG-03); (2) RFC 9497 Appendix A ristretto255-SHA512 VOPRF vectors pass, covering finalize and in-house proof verification if written; (3) any 2 of 3 shares give the same tag as the whole key, and a tampered evaluation fails verification (I5 property test); (4) no unsafe; all secret-dependent arithmetic via dalek constant-time types.
+- Anything outside the boundary (a prover, a new hash-to-group, a ciphersuite change) halts the lane for a user decision.
+- Key dealer: `services/operator/dev/`, compiled only with a `dev-dealer` feature, prints a test-only warning. In real deployment no single party holds the whole key; DKG would replace the dealer and is out of scope alongside key rotation.
+Consequences: narrows §6.2 (adds `services/operator/dev/`) and §6.4 (tagged `[AMENDED D-08]`). The lane brief for L2c carries the boundary and the halt rule. The location moved to `crates/voprf-threshold` under D-27; the boundary is unchanged.
+
+## D-09: LogAnchor signing, nonce and size rule  (CONFIRMED)
+Covers Q22.
+Context: FR-REG-09, FR-ANC-01, 02, 03; operator VOPRF keys are ristretto255 but anchoring needs secp256k1.
+Decision:
+- Each operator has a separate secp256k1 anchor key. The signed digest is EIP-712 `Anchor(programId, epoch, size, root, nonce)`, nonce = latest nonce + 1 per program.
+- Contract call `(bytes32 programId, epoch, size, root, nonce, signatures[])`. Operator addresses are constructor arguments and the set is immutable in the MVP.
+- Size must be strictly greater than the latest anchored size; an equal size is rejected.
+Consequences: FR-ANC-02 text is amended (`smaller` becomes `not strictly greater`). Stage 0 freezes the ABI and the EIP-712 type.
+
+## D-10: Sealed input, tag join in the enclave, alert content, canonical form  (CONFIRMED)
+Covers Q23, Q24, Q25.
+Context: FR-REC-01, 04, 06, 09, 10, FR-ALR-01, 02, §6.3 rule 4, FR-SCN-04.
+Decision:
+- Sealed input is HPKE (RFC 9180, X25519-HKDF-SHA256 / ChaCha20-Poly1305) to the attested key. DTO `SealedInput` frozen in Stage 0.
+- Tag join: the host proxies operator calls over the vsock channel. The enclave verifies DLEQ itself and combines shares itself. The combine code lives in `crates/voprf-threshold` (D-27).
+- Mutual consent is a `ConsentToDisclose{alert_id}` command per factor, stored on the Alert. Identity is revealed only when both have consented.
+- Disclosure buckets are `[0,500]`, `(500,2000]`, `(2000,5000]`, `>5000` bp.
+- Result digest is SHA-256 over the canonical serialization; signature is ed25519. Serialization is canonical JSON (D-28). Supplier alert content is D-29.
+Consequences: FR-REC-01, 04, 06, 10; FR-ALR-01, 02. Stage 0 freezes `SealedInput`, `RunOutput`, `Alert`.
+
+## D-11: Remittance window, payment state, calendar  (CONFIRMED)
+Covers Q26.
+Context: I9, FR-REC-07, FR-SRC-04, scenarios 7 and 9, NFR-13.
+Decision: Payment state derives from status (Paid or PartiallyPaid means known paid; Unknown means Unknown; anything else means not paid). Program-terms default `remittance_window_business_days = 5`, counted from the customer's paid date, window end inclusive. Calendar `config/calendars/us-fed-<year>.yaml`, versioned, committed, authored for 2025 to 2027.
+Consequences: §1.4, I9, NFR-13 config key `remittance_window_business_days`.
+
+## D-12: HTTP API surface and authentication  (CONFIRMED)
+Covers Q27.
+Context: FR-API-01, 03, NFR-09.
+Decision: Stage 0 freezes `docs/api.md` (REST under `/v1`). Headers `X-FactorCheck-Participant` and `X-FactorCheck-Signature`, ed25519 over method, path, body hash, timestamp, nonce and Idempotency-Key, with a plus or minus 5 minute window. Error mapping: ErrDuplicate 409, ErrStaleEvidence 422, ErrAmountMismatch 422, ErrUnsupportedTls 422, ErrConflict 409, ErrInvalidTransition 409, auth 401 or 403. An idempotent replay returns the stored response with `Idempotent-Replay: true`. The operator evaluate endpoint is authenticated by the signed intent, not a participant key.
+Consequences: FR-API-01, 03, NFR-09.
+
+## D-13: Scenario YAML and report schemas  (CONFIRMED)
+Covers Q28.
+Context: FR-SCN-02, 03, 04, FR-BL-05.
+Decision: Stage 0 freezes `testdata/scenarios/schema.md` and a Rust DTO. Timeline entries `{at: instant, actor, action, args}` driven against fakeclock. The report is deterministic JSON with a Markdown rendering and no timestamps; the JSON is the golden. Detection point enum `{BeforeFunding, AtReconciliation, AfterDefault, Undetected}`. Data exposed is counts of invoice keys, amounts and identities visible per party.
+Consequences: FR-SCN-02, 03, 04.
+
+## D-14: Ports, commands, errors, outbox  (CONFIRMED)
+Covers Q29, Q30, Q31.
+Context: §7.1, §7.2 (UnitOfWork truncated in the source PDF), NFR-06, 07, 08, §3.4 outbox.
+Decision:
+- `UnitOfWork::run<T>(&self, f: impl FnOnce(&mut dyn Tx) -> Result<T, AppError>) -> Result<T, AppError>;` with `Tx` exposing typed repo accessors plus `outbox()` and `idempotency()`. The trait is generic so it is not object-safe; the app takes it as a generic parameter.
+- Stage 0 adds `EvidenceRepo`, `ProgramRepo`, `ParticipantRepo`, `AlertLog`, `EventStore`, `IdempotencyStore`.
+- Stage 0 defines the command, view and DTO types minimally from the FRs. Error enums per context via thiserror plus `AppError`, each variant with a stable `code()` string.
+- `ClosePurchase { reason: Withdrawn | Repurchased | Defaulted }` covers withdraw, buy-back and default; release is driven by PurchaseClosed.
+- Events go to the outbox inside the UoW, then are delivered after commit in order. A handler failure leaves the event pending and is retried on the next tick (at-least-once, idempotent handlers). A concurrency conflict retries the use case 3 times then ErrConflict.
+Consequences: §7.1, §7.2, NFR-06, §3.4.
+
+## D-15: Toolchain, TLSNotary tag, local certificates  (CONFIRMED)
+Covers Q32, Q33, Q34.
+Context: NFR-14, NFR-04, FR-ZK-01, 04, scenario 12.
+Decision:
+- `rust-toolchain.toml` pins stable (not nightly) with `rust-version` in the workspace manifest. The M0 lane picks the highest stable that satisfies the MSRVs of `tlsn`, `alloy` and `aws-nitro-enclaves-nsm-api` and records it. `foundry.toml` pins solc.
+- The M6 lane picks the latest tlsn release tag, records it as a PROVISIONAL decision with the MSRV result, and isolates it behind `EvidenceVerifier`. If it does not build on stable, escalate before falling back.
+- `make certs` generates a throwaway CA and leaf certs with rcgen into `target/` (git-ignored). Hostnames map to 127.0.0.1 through prover DNS override or SNI config, no /etc/hosts edits. Mock portals use rustls with a per-portal `tls_versions` setting (a TLS-1.3-only server for scenario 12).
+Consequences: NFR-14, FR-ZK-01.
+
+## D-16: FR-ZK-06 interactive mode deferred  (CONFIRMED)
+Covers Q35.
+Context: FR-ZK-06 is a SHOULD and belongs to no milestone.
+Decision: Behind cargo feature `interactive-zktls`, off by default, in an optional late lane of Stage 3. Listed in `docs/trace-deferred.yaml`. Not required for the M6 exit.
+Consequences: FR-ZK-06; `make trace` (D-19).
+
+## D-17: Base Sepolia handling  (CONFIRMED)
+Covers Q36.
+Context: FR-ANC-04, §10.1.
+Decision: Anvil (docker) is the only automated target. The Base Sepolia deploy script is written and tested against Anvil. The Sepolia broadcast is a manual user step with keys supplied through env, never in the repo. Pinned addresses go into `contracts/deployments/*.json` afterwards. Until then FR-ANC-04 is satisfied by Anvil (chain id 31337) with Base Sepolia (84532) address pending.
+Consequences: FR-ANC-04; plan lane L5c is a user-run step.
+
+## D-18: Milestone order versus parallel lanes; commit policy  (CONFIRMED)
+Covers Q37, Q45.
+Context: §11 "MUST NOT start a milestone until the previous one meets its exit criteria" conflicts with parallel lanes. Tagged commits per milestone need a commit policy.
+Decision:
+- Milestones merge in order and each exit is checked in order at the stage gate. Lanes from different milestones may be built in parallel inside a stage branch once Stage 0 froze their interfaces. A lane never starts before the lanes it depends on have exited.
+- Tags `m0` to `m10` are applied at stage merges (several milestones per stage tag on one commit).
+- Lane and stage subagents may commit freely on `stageN/*` worktree branches. Nothing merges to `main` without the user's review.
+Consequences: §11 intro amended.
+
+## D-19: Deferred Nitro items and traceability; M9 split  (CONFIRMED)
+Covers Q38, Q41.
+Context: Real Nitro testing is deferred, but `make trace` needs a test per ID. M9 exit requires "scenario 6 runs with real attestation".
+Decision:
+- `docs/trace-deferred.yaml` lists each deferred ID with reason and target stage: FR-ENC-01, FR-ENC-02, FR-ENC-03, FR-REC-02 (real-attestation part), FR-ZK-06, scenario 6 with real attestation.
+- The test author still writes the test now, gated by cargo feature `nitro` (or `interactive-zktls`). `make trace` counts it covered only if the test exists and the ID is in the deferred file. `make ci` fails if any ignored test is not listed there.
+- Simulable logic gets real tests now: attestation document parsing and verification (COSE parse, cert chain to a locally generated test root, PCR comparison, user-data binding) against a locally generated fake Nitro document. This covers FR-REC-02 (verification logic) and FR-ENC-04 now.
+- Reproducible PCRs (FR-ENC-01), vsock on real hardware (FR-ENC-02) and the boot-time key (FR-ENC-03) stay deferred. For FR-ENC-02 the archtest dependency rule also covers the "no other I/O" property.
+- M9 is split: M9a (LogAnchor, anchor-evm on Anvil, attestation verification on simulated documents) is gated now; M9b (real Nitro) is deferred. The M9 exit text is amended.
+Consequences: §10.3, §11 M9, `make trace`.
+
+## D-20: Performance budgets  (CONFIRMED)
+Covers Q39.
+Context: NFR-11.
+Decision: `make bench` measures the NFR-11 numbers. Budgets are asserted at 2x slack and reported exactly. Failure gates the stage owning the component, not `make ci`. The 100 000-purchase benchmark runs in simenclave only.
+Consequences: NFR-11.
+
+## D-21: Strategies A to D; baseline goldens  (CONFIRMED)
+Covers Q40.
+Context: §10.1 says "strategies A to C" but there are four (A to D). Scenario 11 needs baselines built at M10, while M8 requires scenarios 1 to 13 to pass.
+Decision: A to D is intended; the text is a typo. Scenario 11's FactorCheck half passes at M8, with an FactorCheck-only golden. M10 adds the A to C columns; the FactorCheck-only expectations must not change.
+Consequences: §10.1, scenario 11.
+
+## D-22: Section 12.3 open questions  (CONFIRMED)
+Covers Q42.
+Decision: (a) Grade B funding: no; the gate stays at program minimum grade (default A), `min_grade` config only. (b) Registration at funding time (MVP default); Verified to Registered happens during the funding flow before Activate. (c) 2-of-3 operators; the enclave is not an operator. (d) Bucketed ratio stays; no exact-figure consent path. (e) We author synthetic cXML and UBL samples in `testdata/` modelled on public OASIS UBL 2.1 and Peppol BIS examples, no downloads or vendor data.
+Consequences: §12.3.
+
+## D-23: Observability and quality gates  (CONFIRMED)
+Covers Q43.
+Context: NFR-12, NFR-15.
+Decision: Metric names are frozen in Stage 0 and one test per metric asserts registration and increment. OTel is wired to a noop or stdout exporter in tests. The coverage gate (90% line, cargo llvm-cov) applies to `domain` and `app` only. The `cargo deny` allowed-licence list is written in M0; any exception is a decision.
+Consequences: NFR-12, NFR-15.
+
+## D-24: Layout additions  (CONFIRMED)
+Covers Q44.
+Context: §6.2 lacks a composition-root crate, shared test support, a harness crate, and the CLI main.
+Decision: Add `bin/factorcheck` (composition root and CLI main), `crates/testkit` (fixtures, builders, port contract suites, fakes; dev-dependency only), `crates/harness` (scenario runner and baselines). archtest rules gain `testkit` as dev-only. `docs/trust-assumptions.md` gets a stub in M0; `docs/enclave-measurement.md` is written at M9b.
+Consequences: §6.2 amended.
+
+## D-31: Project rename: Assay to FactorCheck  (CONFIRMED, user request)
+Covers: user request, no question number.
+Context: the source PDF names the project Assay. The user renamed it.
+Decision: prose name "FactorCheck"; identifiers lowercase `factorcheck`. CLI binary is `factorcheck` (`factorcheck log audit`, `factorcheck enclave verify`, `factorcheck scenario run`, `factorcheck bench run`, `factorcheck prove`). `bin/assay` becomes `bin/factorcheck`. Crate names, where prefixed, use `factorcheck-`. Normative strings change: invoice key preimage prefix `"assay/v1"` becomes `"factorcheck/v1"` (FR-INV-03); leaf signature prefix `"assay/leaf/v1"` becomes `"factorcheck/leaf/v1"` (D-07); HTTP headers `X-Assay-Participant` and `X-Assay-Signature` become `X-FactorCheck-Participant` and `X-FactorCheck-Signature` (D-12); any other `assay/...` domain-separation tag, route or metric prefix becomes `factorcheck/...` or `factorcheck_...`. Strategy D in the baselines is named FactorCheck. The companion document reference stays "Assay: project specification (now FactorCheck)". The repo directory name and the PDF filename are not renamed; the user will be asked separately.
+Consequences: the key-derivation vectors and the leaf test vectors are generated with the new strings (D-02, D-07). Stage 0 freezes the new strings. `docs/srs.md` tags each normative string change individually and applies the rename to prose through a single note at the top. Earlier entries in this log were updated in place to the new names (their original Assay strings appear only here).
+
+---
+
+## D-25: Registered purchase with stale evidence  (CONFIRMED)
+Context: D-03 leaves a purchase in Registered when evidence is stale at activation (scenario 13), but its registration stays active and blocks the tag for everyone. §5.1 has Rejected only from Offered or Verified.
+Decision: no automatic timeout in the MVP. While Registered, the supplier refreshes the evidence and activation is re-run, or the factor withdraws (Registered to Withdrawn, releasing the registration). No new transition is added. The tag-blocking is an accepted risk.
+Consequences: added to the §12.2 risk table in `docs/srs.md` as `[AMENDED D-25]`.
+
+## D-26: Peppol status table  (CONFIRMED)
+Context: D-05 (Q13) was worded loosely.
+Decision: AB, IP, UQ, CA map to Received; RE to Rejected; AP to Approved; PD to Paid. CA stays non-approved. No code maps to Unknown. An unrecognised code is an adapter error (FR-SRC-10).
+Consequences: FR-SRC-05; lane L1c.
+
+## D-27: Threshold code lives in a minimal crate  (CONFIRMED)
+Context: D-10 has the enclave combine operator shares and finalize tags (FR-REC-04). §6.3 rule 4 forbids `crates/enclave` from depending on adapters, but D-08 put the code in `crates/adapters/voprf-client/src/threshold.rs`.
+Decision: the bounded code of D-08 moves to a new minimal crate `crates/voprf-threshold` (dependencies: voprf, curve25519-dalek, sha2), re-exported by `crates/adapters/voprf-client`. The enclave may depend on it. D-08's boundary, acceptance gates and halt rule apply unchanged to that crate.
+Consequences: D-08 location is now `crates/voprf-threshold/src/` (replaces `.../voprf-client/src/threshold.rs`). §6.2 layout adds the crate. §6.3 rule 4 allowlists it. The archtest rules allow `enclave` to depend on `voprf-threshold` and on no workspace crate besides `domain` and the vsock transport. FR-REC-04 in lane L3c is unblocked.
+
+## D-28: Canonical serialization  (CONFIRMED)
+Context: Q25 left JSON versus CBOR open.
+Decision: canonical JSON (sorted keys, UTF-8, integers only, no floats, no insignificant whitespace) for reports, `RunOutput` and result digests. CBOR is used only for attestation documents.
+Consequences: D-10's digest rule is canonical JSON, SHA-256, ed25519 signature (FR-REC-10). Stage 0 freezes the canonical form.
+
+## D-29: Supplier alert content  (CONFIRMED)
+Context: FR-ALR-02.
+Decision: the supplier receives alert type, customer pseudonym and bucketed ratio; no factor identities and no factor purchase IDs. For DuplicateDetected the supplier also receives the tag and the attempt time (no leaf proofs).
+Consequences: FR-ALR-02, `Alert` DTO.
+
+## D-30: Duplicate detection lives in the domain  (CONFIRMED, with change)
+Context: D-04 needs a component to reject the append. Detection is a business rule (I4), and SRS 7.3 forbids business rules in adapters. The earlier provisional text put it in the `taglog` adapter.
+Decision: detection lives in the domain `TagLog` aggregate (`Append` and `ActiveFor`), run by the app inside the per-program serialized append (NFR-06). The `taglog` adapter only stores leaves and serves proofs. The domain returns a registry error carrying the winning leaf index and the tree size at rejection; the app builds the DuplicateDetected event with `now` from the Clock. A replay of a rejected append (same idempotency key, NFR-07) returns the same rejection and writes no leaf. The winning factor receives the attempt time (D-04).
+Consequences: the Stage 0 freeze item "`TagLogStore::append` error variant carrying the winning leaf index" (D-04) becomes a domain registry error; `TagLogStore` has no duplicate variant. Lanes L2b and L4a updated in `docs/plan.md`.

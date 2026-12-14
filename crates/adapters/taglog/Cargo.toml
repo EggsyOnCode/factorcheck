@@ -1,0 +1,5 @@
+[package]
+name = "factorcheck-taglog"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true

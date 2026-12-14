@@ -1,0 +1,5 @@
+[package]
+name = "factorcheck-notary"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true

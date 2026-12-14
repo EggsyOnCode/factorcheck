@@ -1,0 +1,5 @@
+[package]
+name = "factorcheck-mock-ubl-ap"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true

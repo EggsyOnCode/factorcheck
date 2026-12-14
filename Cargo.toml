@@ -1,0 +1,41 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/domain",
+  "crates/ports",
+  "crates/app",
+  "crates/config",
+  "crates/voprf-threshold",
+  "crates/enclave",
+  "crates/archtest",
+  "crates/testkit",
+  "crates/harness",
+  "crates/adapters/http",
+  "crates/adapters/cli",
+  "crates/adapters/clock",
+  "crates/adapters/memstore",
+  "crates/adapters/membus",
+  "crates/adapters/alertsink",
+  "crates/adapters/src-cxml",
+  "crates/adapters/src-ubl",
+  "crates/adapters/src-portal",
+  "crates/adapters/src-bank",
+  "crates/adapters/src-factorbook",
+  "crates/adapters/zktls",
+  "crates/adapters/voprf-client",
+  "crates/adapters/taglog",
+  "crates/adapters/anchor-evm",
+  "crates/adapters/enclave-host",
+  "services/operator",
+  "services/notary",
+  "services/mock-portal",
+  "services/mock-cxml-network",
+  "services/mock-ubl-ap",
+  "services/mock-bank",
+  "bin/factorcheck",
+]
+
+[workspace.package]
+edition = "2021"
+version = "0.0.0"
+publish = false

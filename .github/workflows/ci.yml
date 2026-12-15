@@ -5,6 +5,8 @@ on:
 jobs:
   ci:
     runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: 1.95.0
     steps:
       - uses: actions/checkout@v4
       # rust-toolchain.toml pins the toolchain (NFR-14); rustup installs it on first use.

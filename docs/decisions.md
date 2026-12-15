@@ -303,3 +303,84 @@ Context: with no code yet, `cargo llvm-cov` exits 1 ("no coverage data found") f
 Decision: `make ci` makes both empty cases explicit: the coverage step prints that domain and app hold no code and passes only while their sources contain nothing but comments and blank lines, and applies the 90 percent line threshold otherwise; the forge step prints that `contracts/test` has no `*.t.sol` and passes only while none exists. `crates/config` parses YAML with `serde-saphyr` (safe Rust) instead of `serde_yaml`. `make bench` and `make certs` exit 1 with a message until their owning lanes (L6c, L3a) implement them; `make anvil` runs the `romangzz/anvil` image on 127.0.0.1:8545.
 Consequences: NFR-15, D-23, D-32. No cargo-deny exception was added.
 Open owner question (blocks the S0a gate): `make ci` runs `cargo clippy --workspace --all-targets -- -D warnings`, which fails on the committed test files only (`crates/archtest/tests/nfr_01_trace_script.rs` lines 17-30: `clippy::doc_lazy_continuation` on the `//!` header list; `crates/archtest/tests/fake/mod.rs:65`: `clippy::type_complexity`). The implementer may not edit tests nor suppress lints, so the test author must fix them in a `red-fix:` commit; the alternative of linting library and binary targets only would leave test code unlinted and is a policy decision.
+
+---
+
+## Lane S0b provisional decisions (ids are lane-prefixed; the orchestrator assigns final numbers at merge)
+
+## D-S0b-1: Error code format; AppError lives in ports  (PROVISIONAL)
+Context: D-14 asks for a stable `code()` per variant; `UnitOfWork::run` (ports) returns `AppError` while app depends on ports.
+Decision: codes are `<context>.<snake_case_variant>` (`shared`, `receivables`, `evidence`, `financing`, `registry`, `reconciliation`, `program`, `participants`, `port`, `source`, `verify`, `app`); wrapped errors keep the inner code. `AppError`, `PortError`, `SourceError`, `VerifyError` are in `crates/ports/src/error.rs`; `crates/app` re-exports `AppError`. Context errors are in each context's `mod.rs`.
+Consequences: `docs/api.md` section 6 table; D-12.
+
+## D-S0b-2: `regex_replace` needs the `regex` crate, which the domain allowlist excludes  (PROVISIONAL, needs a user decision before L1a)
+Context: D-02 defines `regex_replace` with the Rust `regex` dialect, and normalization is a pure domain service (SRS 6.1), but SRS 6.1 and archtest allow only `sha2` and `thiserror` in the domain.
+Decision: Stage 0 freezes the shapes only (`NormalizationProfile::normalize_po/normalize_ref`, `TransformOp::RegexReplace`); the choice is left to the user. Options: (a) add `regex` to the domain allowlist (edit archtest `DOMAIN_NORMAL`, SRS 6.1); (b) keep the domain regex-free and have the domain take a `PatternEngine` trait implemented by an adapter, which changes the `normalize_*` signatures before they are used (cheapest to change now).
+Open owner question: (a) or (b)?
+
+## D-S0b-3: No serde in domain, ports or app; wire mapping in adapters  (PROVISIONAL)
+Context: SRS 6.1 allows domain only `sha2` and `thiserror`; the plan says serialisable DTOs may live in ports or app.
+Decision: ports and app DTOs carry no serde derives and add no dependency beyond `thiserror`; wire forms are specified in `docs/api.md` and `docs/wire/*.md` and mapped by the HTTP, CLI and harness adapters. The Rust DTO of D-13 (scenario and report) is owned by `crates/harness`.
+Consequences: adapters write their own (de)serialisers; the JSON Schemas under `testdata/scenarios/` are the shared contract.
+
+## D-S0b-4: Deterministic identifiers  (PROVISIONAL)
+Context: NFR-02 and NFR-07 forbid random IDs in outcomes; IDs must be reproducible from commands.
+Decision: all IDs are opaque fixed-size bytes; the application derives them as the first N bytes of `SHA-256("factorcheck/id/v1" || kind || 0x00 || inputs)` (table in `docs/wire/encoding.md`). `ParticipantId` derives from the signing key, which makes `POST /v1/participants` self-authenticating. `EventId` derives in `Event::new` from aggregate, sequence and payload name.
+Consequences: `crates/domain/src/shared/ids.rs`, `events/mod.rs`, L4a.
+
+## D-S0b-5: CustomerPseudonym construction; Tag Debug  (PROVISIONAL)
+Decision: `CustomerPseudonym = HMAC-SHA256(program_secret, "factorcheck/pseudonym/customer/v1" || customer_id preimage)[..16]`, implemented in the domain with `sha2` (the `hmac` crate is on the archtest deny list). `Tag` `Debug` prints a truncated prefix (4 bytes plus epoch), like `InvoiceKey` (NFR-05).
+
+## D-S0b-6: TagLog two-phase append; two extra TagLogStore methods  (PROVISIONAL)
+Context: D-30 puts duplicate detection in the domain; the adapter owns the tree.
+Decision: `TagLog::check_append` (pure) then `TagLogStore::append` then `TagLog::record_appended`; the aggregate is rebuilt with `TagLog::replay` from stored leaves. `TagLogStore` gains `head()` and `root_at(size)` beyond SRS 7.2 so the app can detect drift and verify proofs against a known root.
+
+## D-S0b-7: Pseudonym secret travels in the supplier's sealed input  (PROVISIONAL)
+Decision: `SupplierInput.pseudonym_secret` (32 bytes) lets the enclave derive `CustomerPseudonym`s (D-01). Alternative: a per-program secret provisioned to the enclave at setup.
+
+## D-S0b-8: `invoice_key_ref` in the factor-book export is the hex `InvoiceKey`  (PROVISIONAL)
+Context: D-05 names the column without its content.
+
+## D-S0b-9: Anchor signatures ordered by ascending signer address  (PROVISIONAL)
+Decision: `publish` requires `signatures[]` ordered by strictly ascending recovered address, rejecting duplicates cheaply (error `SignersNotAscending`); 65-byte `r||s||v`, low-s.
+
+## D-S0b-10: `SignedRunOutput` is a bundle of per-recipient signed outputs  (PROVISIONAL)
+Context: SRS 7.2 `compute` returns one `SignedRunOutput`, but I7 and FR-REC-06 give each party only its own section.
+Decision: `SignedRunOutput{run_id, signer, simulated, outputs: Vec<SignedRecipientOutput>}`; each entry is a `RunOutput` for one recipient with its own digest and signature. The trait signature is unchanged.
+
+## D-S0b-11: Driving ports carry the actor; extra methods for FR-API-01  (PROVISIONAL)
+Decision: every command has `actor: ParticipantId` (authenticated by the transport, NFR-09); read methods `verify` and `status` take `as_party`. Added methods: `RegistryService::{inclusion, consistency, latest_anchor}`, `ReconciliationService::{attestation, submit_input, consent, alerts}`; added command `SubmitSealedInput`. SRS 7.1 methods and result types are otherwise literal.
+
+## D-S0b-12: The factor client signs registration intents  (PROVISIONAL)
+Context: ed25519 is outside the allowed dependencies of app; operators verify intents.
+Decision: `OpenRegistrationIntent` carries `expiry`, `nonce` and the factor's signature; the use case validates ownership, purchase state and expiry bound, records the intent for quota accounting and returns the `IntentToken`. Likewise `Register` carries a signed `Leaf`; leaf signature verification is done by the taglog or CLI audit adapters and verifiers, not by the domain.
+
+## D-S0b-13: JSON value encodings  (PROVISIONAL)
+Decision: Money is `{"currency","minor"}` with `minor` a decimal string (i128); dates `YYYY-MM-DD`; instants integer milliseconds; bytes lowercase hex; optional members omitted, no `null` (`docs/wire/encoding.md`).
+
+## D-S0b-14: Intent nonce and repeat semantics  (PROVISIONAL)
+Decision: an operator remembers (factor, nonce) until expiry; a repeat with the same blinded element returns the same evaluation and counts once; a different blinded element is `port.intent_rejected`.
+
+## D-S0b-15: Attestation user data and simulated document format  (PROVISIONAL)
+Decision: Nitro `user_data = "factorcheck/attestation/v1" || hpke_public_key || signing_public_key`; simulated document is a canonical-JSON self-signed object (`docs/wire/sealed-input.md`).
+
+## D-S0b-16: Normalization op semantics  (PROVISIONAL)
+Decision: `trim` Unicode White_Space, `uppercase` Unicode, `strip_leading_zeros` removes all leading zeros and keeps a single `0` for an all-zero string, `remove_separators` deletes `- _ . /` and space, `regex_replace` replaces all matches; an empty result is an error (`docs/wire/normalization-profile.md`). Customer-invoice-ref and PO constructors reject control characters below 0x20 (see PENDING D-36 note in `docs/wire/invoice-key.md`).
+
+## D-S0b-17: Notary configuration is outside the adapter YAML  (PROVISIONAL)
+Decision: SRS 7.4's YAML has no notary key or endpoint; they are process configuration of the `zktls` adapter.
+
+## D-S0b-18: HTTP statuses beyond D-12  (PROVISIONAL)
+Decision: D-12 fixes only some statuses; the rest of the table in `docs/api.md` section 6 is proposed (for example validation 400, rate limit 429, unavailable 503).
+
+## D-S0b-19: Optional `id` and `expect` on timeline entries; scenario fraud kinds  (PROVISIONAL)
+Context: D-13 freezes `{at, actor, action, args}`.
+Decision: two optional members, `id` (handle for later entries) and `expect` (`ok` or an error code), plus the `supplier_behavior` kinds and action list in `testdata/scenarios/schema.md`.
+
+## D-S0b-20: HPKE crates are on the archtest crypto deny list  (PROVISIONAL, needs a user decision before L3c)
+Context: D-10 requires HPKE (RFC 9180, X25519, ChaCha20-Poly1305) but archtest `CRYPTO_DENIED` lists `hpke`, `hkdf`, `chacha20poly1305` and `x25519-dalek`, and D-34 says adding one is a decision.
+Decision: Stage 0 freezes the HPKE parameters and envelope only. Open owner question: which HPKE implementation to allow (and in which crates: enclave, a client adapter), so archtest's list can be edited by S0a/the orchestrator.
+
+## D-S0b-21: Placeholders pending user decisions use the orchestrator's numbers  (note)
+Context: the brief labels the leaf byte-order decision D-37 and the key-layout decision D-36, but `docs/decisions.md` already has D-36 (S0a gate behaviour).
+Decision: the wire docs say "PENDING D-36" (invoice key) and "PENDING D-37" (leaf) as instructed; renumber when the orchestrator assigns final ids.

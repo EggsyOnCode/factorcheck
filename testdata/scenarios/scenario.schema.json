@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factorcheck/scenario.schema.json",
+  "title": "FactorCheck scenario (FR-SCN-02, D-13)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "customers", "program", "factors", "invoices", "timeline"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "title": { "type": "string" },
+    "description": { "type": "string" },
+    "customers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["handle", "customer_id", "profile"],
+        "properties": {
+          "handle": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+          "customer_id": { "type": "string", "pattern": "^[ED][0-9]{9}$" },
+          "profile": { "type": "string", "pattern": "^[a-z0-9-]+@[1-9][0-9]*$" }
+        }
+      }
+    },
+    "normalization_profiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["customer_id", "version", "transforms"],
+        "properties": {
+          "customer_id": { "type": "string", "pattern": "^[ED][0-9]{9}$" },
+          "version": { "type": "integer", "minimum": 1 },
+          "transforms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["op"],
+              "properties": {
+                "op": { "enum": ["trim", "uppercase", "strip_leading_zeros", "remove_separators", "regex_replace"] },
+                "args": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        }
+      }
+    },
+    "program": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key_epoch", "terms"],
+      "properties": {
+        "key_epoch": { "type": "integer", "minimum": 0 },
+        "terms": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eligible_statuses", "min_grade", "advance_rate_bp"],
+          "properties": {
+            "eligible_statuses": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/invoice_status" }
+            },
+            "min_grade": { "enum": ["A", "B", "C"] },
+            "advance_rate_bp": { "type": "integer", "minimum": 0, "maximum": 10000 },
+            "concentration_limit_bp": { "type": "integer", "minimum": 0, "maximum": 10000 },
+            "remittance_window_business_days": { "type": "integer", "minimum": 1 },
+            "evidence_freshness_secs": { "type": "integer", "minimum": 1 },
+            "roll_forward_tolerance_minor": { "$ref": "#/$defs/minor" }
+          }
+        }
+      }
+    },
+    "factors": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["handle"],
+        "properties": {
+          "handle": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+          "label": { "type": "string" }
+        }
+      }
+    },
+    "invoices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["handle", "customer", "customer_ref", "po_no", "supplier_number", "original_minor", "approved_minor", "status"],
+        "properties": {
+          "handle": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+          "customer": { "type": "string" },
+          "customer_ref": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "po_no": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "supplier_number": { "type": "string", "minLength": 1 },
+          "original_minor": { "$ref": "#/$defs/minor" },
+          "approved_minor": { "$ref": "#/$defs/minor" },
+          "status": { "$ref": "#/$defs/invoice_status" },
+          "paid_minor": { "$ref": "#/$defs/minor" },
+          "paid_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+          "route": { "enum": ["portal", "cxml", "ubl"] },
+          "tls": { "enum": ["1.2", "1.3"] }
+        }
+      }
+    },
+    "supplier_behavior": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": { "enum": ["inflate", "fabricate", "double_sale", "renumber", "dilute", "divert_collections", "repay_from_new_money", "enumerate"] }
+        }
+      }
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["at", "actor", "action", "args"],
+        "properties": {
+          "at": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+          "actor": { "type": "string" },
+          "action": { "enum": ["ingest", "submit_offer", "register", "record_receipt", "close_purchase", "customer_event", "tick", "schedule_run", "operator_fault", "probe", "set_portal_tls"] },
+          "args": { "type": "object" },
+          "id": { "type": "string" },
+          "expect": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ok": { "const": true },
+              "error": { "type": "string", "pattern": "^[a-z]+\\.[a-z_.]+$" }
+            }
+          }
+        }
+      }
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tree_size_unchanged_after": { "type": "array", "items": { "type": "string" } },
+        "alerts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "recipient"],
+            "properties": { "kind": { "type": "string" }, "recipient": { "type": "string" } }
+          }
+        },
+        "purchase_states": { "type": "object", "additionalProperties": { "type": "string" } },
+        "detection": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["fraud", "point"],
+            "properties": {
+              "fraud": { "enum": ["F1", "F2", "F3", "F4"] },
+              "point": { "enum": ["before_funding", "at_reconciliation", "after_default", "undetected"] }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "minor": { "type": "string", "pattern": "^(0|[1-9][0-9]*)$" },
+    "invoice_status": { "enum": ["unknown", "received", "approved", "scheduled", "partially_paid", "paid", "rejected", "credited"] }
+  }
+}

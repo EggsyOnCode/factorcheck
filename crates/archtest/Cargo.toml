@@ -2,7 +2,12 @@
 name = "factorcheck-archtest"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish.workspace = true
 
 [lib]
 name = "archtest"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

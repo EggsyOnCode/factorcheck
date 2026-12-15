@@ -323,7 +323,7 @@ impl World {
         };
         let raw_invoice = format!("raw-invoice-{n}-{captured_ms}").into_bytes();
         let raw_status = format!("raw-status-{n}-{captured_ms}").into_bytes();
-        vec![
+        let records = vec![
             SourceRecord {
                 fact: CanonicalFact::Invoice(InvoiceFact {
                     customer: customer(),
@@ -350,7 +350,38 @@ impl World {
                 evidence: draft(&raw_status),
                 raw: HexBytes::new(raw_status),
             },
-        ]
+        ];
+        // The proofs are genuine: each verifies to exactly the fact and capture time of its record.
+        self.prove_records(&records);
+        records
+    }
+
+    /// Registers with the verifier what each record's proof establishes: its own fact at its own capture time.
+    pub fn prove_records(&self, records: &[SourceRecord]) {
+        for r in records {
+            self.verifier.prove(
+                r.raw.as_slice(),
+                Proven {
+                    facts: vec![r.fact.clone()],
+                    captured_at: r.evidence.captured_at,
+                    failure: None,
+                },
+            );
+        }
+    }
+
+    /// Verifies every distinct evidence id as the supplier (facts of proof-carrying evidence take effect only
+    /// once it is verified, lane l4facts). Returns the outcomes in order.
+    pub fn verify_ids(&self, ids: &[EvidenceId]) -> Vec<Result<EvidenceView, AppError>> {
+        let mut seen = Vec::new();
+        let mut out = Vec::new();
+        for id in ids {
+            if !seen.contains(id) {
+                seen.push(*id);
+                out.push(self.app.verify(*id, self.supplier.id));
+            }
+        }
+        out
     }
 
     pub fn try_ingest(

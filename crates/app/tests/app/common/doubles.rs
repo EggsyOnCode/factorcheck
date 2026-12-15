@@ -11,10 +11,10 @@ use factorcheck_domain::shared::{
 };
 use factorcheck_ports::{
     AlertSink, Anchor, AnchorCoSigner, AnchorProposal, AnchorSignature, AppError, AttestationDoc,
-    AttestationKind, Clock, EnclaveIntentToken, EventPublisher, EvidenceVerifier, Expectation,
-    IntentToken, Metric, MetricsSink, PortError, ProofBlob, ProofStore, ReconciliationEnclave,
-    SealedInput, SealedOutput, SignedAnchor, SignedRecipientOutput, SignedRunOutput, Signer, Tx,
-    TxRef, UnitOfWork, VerifiedFacts, VerifyError,
+    AttestationKind, CanonicalFact, Clock, EnclaveIntentToken, EventPublisher, EvidenceVerifier,
+    Expectation, IntentToken, Metric, MetricsSink, PortError, ProofBlob, ProofStore,
+    ReconciliationEnclave, SealedInput, SealedOutput, SignedAnchor, SignedRecipientOutput,
+    SignedRunOutput, Signer, Tx, TxRef, UnitOfWork, VerifiedFacts, VerifyError,
 };
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -210,11 +210,26 @@ impl EventPublisher for RecPublisher {
     }
 }
 
-/// Evidence verifier with a switchable outcome.
+/// What the stub verifier establishes for one proof (the facts, capture time and outcome that a real verifier
+/// would read out of the proof bytes, lane l4facts).
+#[derive(Debug, Clone)]
+pub struct Proven {
+    /// Facts the proof discloses.
+    pub facts: Vec<CanonicalFact>,
+    /// Session time at the source.
+    pub captured_at: Instant,
+    /// `Some(error)` when the proof does not verify (garbage, foreign notary, stale).
+    pub failure: Option<VerifyError>,
+}
+
+/// Evidence verifier with a switchable outcome. A proof registered with `prove` verifies to exactly the facts
+/// and capture time registered for it (what a real verifier reads from the bytes); an unregistered proof
+/// verifies to no facts at `now`.
 #[derive(Debug, Default)]
 pub struct StubVerifier {
     failure: Mutex<Option<VerifyError>>,
     calls: AtomicUsize,
+    proven: Mutex<BTreeMap<[u8; 32], Proven>>,
 }
 
 impl StubVerifier {
@@ -223,6 +238,13 @@ impl StubVerifier {
     }
     pub fn calls(&self) -> usize {
         self.calls.load(Ordering::SeqCst)
+    }
+    /// Registers what the proof `raw` establishes.
+    pub fn prove(&self, raw: &[u8], proven: Proven) {
+        self.proven
+            .lock()
+            .expect("lock")
+            .insert(sha256(raw), proven);
     }
 }
 
@@ -236,9 +258,25 @@ impl EvidenceVerifier for StubVerifier {
         if let Some(e) = *self.failure.lock().expect("lock") {
             return Err(e);
         }
+        let known = self
+            .proven
+            .lock()
+            .expect("lock")
+            .get(&sha256(&proof.bytes))
+            .cloned();
+        if let Some(Proven {
+            failure: Some(e), ..
+        }) = known
+        {
+            return Err(e);
+        }
+        let (facts, captured_at) = match known {
+            Some(p) => (p.facts, p.captured_at),
+            None => (Vec::new(), expect.now),
+        };
         Ok(VerifiedFacts {
-            facts: Vec::new(),
-            captured_at: expect.now,
+            facts,
+            captured_at,
             method: proof.method,
             proof_ref: ProofRef::from_bytes(sha256(&proof.bytes)),
         })

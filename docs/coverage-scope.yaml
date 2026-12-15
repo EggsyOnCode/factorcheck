@@ -206,3 +206,9 @@ files:
     lane: s4-l4node
   - path: crates/node/src/node.rs
     lane: s4-l4nodetests
+  - path: crates/app/src/evidence_uc.rs
+    lane: s4-l4facts
+  - path: crates/app/src/financing_uc.rs
+    lane: s4-l4facts
+  - path: crates/app/src/core.rs
+    lane: s4-l4facts

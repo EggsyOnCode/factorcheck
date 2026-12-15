@@ -21,7 +21,7 @@ ci:
 	cargo clippy --workspace --all-targets -- -D warnings
 	cargo deny check
 	cargo test --workspace
-	if ! cat $$(find crates/domain/src crates/app/src -name '*.rs') | grep -qvE '^[[:space:]]*(//.*)?$$'; then echo "coverage gate: crates/domain and crates/app contain no code yet; nothing to measure, 90 percent threshold applies from the first line of code"; else cargo llvm-cov -p factorcheck-domain -p factorcheck-app --fail-under-lines 90; fi
+	@rc=0; grep -rqvE --include='*.rs' '^[[:space:]]*(//.*)?$$' crates/domain/src crates/app/src || rc=$$?; if [ $$rc -eq 0 ]; then cargo llvm-cov -p factorcheck-domain -p factorcheck-app --fail-under-lines 90; elif [ $$rc -eq 1 ]; then echo "coverage gate: crates/domain and crates/app contain no code yet; nothing to measure, 90 percent threshold applies from the first line of code"; else echo "coverage gate: cannot scan crates/domain/src and crates/app/src (grep exit $$rc)" >&2; exit $$rc; fi
 	cd contracts && if [ -n "$$(find test -name '*.t.sol')" ]; then forge test; else echo "forge test: contracts/test has no Solidity tests yet (LogAnchor lands in lane L2d); gate is empty by plan"; fi
 	cargo test -p factorcheck-archtest
 	make trace

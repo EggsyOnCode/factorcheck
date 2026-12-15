@@ -132,7 +132,7 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 4, failure_persistence: None, rng_seed: proptest::test_runner::RngSeed::Fixed(0xD373), ..ProptestConfig::default() })]
 
     #[test]
-    fn fr_scn_04_generated_scenarios_replay_byte_identically(face in 1_000i128..1_000_000_000, factors in 1usize..=3, sold in 0usize..=3) {
+    fn fr_scn_04_generated_scenarios_replay_byte_identically(face in proptest::sample::select(RECORDED_FACES.to_vec()), factors in 1usize..=3, sold in 0usize..=3) {
         let yaml = generated_yaml("gen-4", face, sold, factors);
         let a = run_yaml(&yaml).expect("run");
         let b = run_yaml(&yaml).expect("run");

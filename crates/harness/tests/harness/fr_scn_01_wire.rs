@@ -150,19 +150,18 @@ fn fr_scn_01_wire_set_portal_tls_changes_what_the_next_ingest_sees() {
 
 #[test]
 fn fr_scn_01_wire_stale_evidence_is_refused_through_the_injected_clock() {
-    // Scenario 13: evidence from 2 March is older than 24 h on 4 March. The real verifier's freshness check
-    // reads the injected clock; nothing is relaxed.
+    // Scenario 13: the portal proof was made on 2 March and the offer arrives on 4 March. The real node's
+    // verifier measures freshness from the proof's own session time against the injected clock and refuses the
+    // offer at submit_offer with verify.session_stale; nothing is relaxed. The later register then has no offer
+    // to register, so activation never happens.
     let (harness, v) = replay("w09-stale-evidence");
-    let codes: Vec<&Value> = v["timeline"]
-        .as_array()
-        .expect("timeline")
+    let entries = v["timeline"].as_array().expect("timeline");
+    let offer = entries
         .iter()
-        .map(|e| &e["code"])
-        .collect();
-    assert!(
-        codes.iter().any(|c| *c == "financing.stale_evidence"),
-        "{codes:?}"
-    );
+        .find(|e| e["action"] == "submit_offer")
+        .expect("submit_offer entry");
+    assert_eq!(offer["outcome"], "error", "{offer}");
+    assert_eq!(offer["code"], "verify.session_stale", "{offer}");
     assert_eq!(harness.tree_size().get(), 0, "activation refused");
 }
 

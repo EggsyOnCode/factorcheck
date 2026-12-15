@@ -748,3 +748,15 @@ Decision: an offer naming an unknown invoice is `app.not_found`; `AdvanceExceeds
 
 ### D-s4-l4a-16: Exhausted-conflict register leaves its leaf, the retry reuses it  (PROVISIONAL)
 Decision: D-49.3 fixes the order check_append, TagLog append, record_appended, and the tag log is not part of the unit of work, so after four conflicting attempts the first leaf stays (tree_size 1, no idempotency record). The app remembers the appended leaf per (actor, idempotency key, purchase) in private in-memory state (same style as D-s4-l4a-12), and the next attempt with the same key reuses it, skipping check_append and append, so the retry succeeds with that leaf and writes no second one (NFR-06, NFR-07). After a restart the memory is empty; a persisted record would need a post-freeze port.
+
+## D-s4-l4d-1 (PROVISIONAL): harness public API shape
+
+Context: FR-SCN-01 to 04; the frozen schema fixes the files, not the Rust API.
+Decision: `crates/harness` exposes `Scenario` (from_yaml, load, id, timeline_len, paid_status_reported), `ScenarioError {kind, message}` with kinds Syntax, UnknownKey, MissingKey, InvalidValue, UnknownHandle, OutOfOrder, `Harness` (new, run, app, program_id, participant_id, purchase_id, tree_size, now, port_calls), `HarnessError` (Scenario, Expectation{index, message}), `Report` (to_json canonical, to_markdown, scenario_id) and `run_scenario`/`run_yaml`. The test author scaffolded these with `todo!()` bodies; the implementer may add items and private state but keeps these names and semantics.
+Consequences: tests in `crates/harness/tests/harness` compile against them.
+
+## D-s4-l4d-2 (PROVISIONAL): replay world and report contents
+
+Context: FR-SCN-01, FR-SCN-03, FR-SCN-04.
+Decision: the world is the real `App<MemStore>` with a fake clock set from timeline `at`, seeded randomness and test doubles for sources, bank, factor exports and zkTLS evidence (EvidenceVerifier port) until L3b lands. A timeline entry with no `expect` never fails the replay; its outcome (ok or error with code) goes to the report. A failed `expect` yields `HarnessError::Expectation{index}`, scenario-level failures use index = timeline length. Until L6a the report holds only `D_factorcheck` (strategies stay in A to D order). Fraud counts come from `supplier_behavior` (one detection entry per injected fraud, subject = invoice handle, `undetected` when not caught; `detected` counts entries not `undetected`). `data_exposed` lists supplier, every factor handle, `operator` and `log`; operator and log see no raw invoice keys, amounts or identities (zeros).
+Consequences: red tests in fr_scn_03 and fr_scn_04 assume this.

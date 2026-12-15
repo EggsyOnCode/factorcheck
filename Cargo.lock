@@ -617,6 +617,15 @@ dependencies = [
 [[package]]
 name = "factorcheck-harness"
 version = "0.0.0"
+dependencies = [
+ "factorcheck-app",
+ "factorcheck-domain",
+ "factorcheck-memstore",
+ "proptest",
+ "regex",
+ "serde-saphyr",
+ "serde_json",
+]
 
 [[package]]
 name = "factorcheck-http"

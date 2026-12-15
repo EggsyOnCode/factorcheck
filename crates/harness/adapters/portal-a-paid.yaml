@@ -1,0 +1,22 @@
+# The paid view of portal A (D-s4-l4wire-5). The mock portal has no payment fields: when an invoice is paid it
+# shows the paid amount in `amount` and the payment date in `due_date`, and this adapter reads them as
+# `paid_amount` and `paid_date`. Everything else is the shipped portal-a adapter.
+adapter: portal-a-paid
+kind: portal_zktls
+host: portal-a.test
+tls: "1.2"
+request:
+  method: GET
+  path: /api/invoices/{customer_invoice_ref}
+fields:
+  customer_invoice_ref: $.invoice_id
+  po_no: $.customer_reference
+  approved_amount: $.amount
+  status: $.status
+  paid_amount: $.amount
+  paid_date: $.due_date
+  remit_to: $.remit_to
+status_map: { pending: Received, approved: Approved, scheduled: Scheduled, paid: Paid, partially_paid: PartiallyPaid, rejected: Rejected }
+paid_status_reported: true
+redact: ["*"]
+normalization_profile: retailer-a@3

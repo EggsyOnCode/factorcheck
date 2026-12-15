@@ -1,47 +1,55 @@
-//! Replay of a scenario through the application services (FR-SCN-01).
+//! Replay of a scenario on the real node (FR-SCN-01, D-s4-l4wire-1).
 //!
-//! The world is the real [`App`] over the in-memory adapters, a fake clock moved by each timeline `at`, randomness
-//! seeded from the scenario id, and the doubles of [`crate::doubles`] for the sources, the bank, the factor
-//! exports and zkTLS evidence. Every timeline action reaches the application through a driving-port method;
-//! `port_calls` is the trace of those calls.
+//! The world is a composed [`factorcheck_node::Node`] in this process: the application over HTTP, three real
+//! threshold VOPRF operators, the real zkTLS verifier and the sealed reconciliation route. Every timeline action
+//! reaches it as a signed HTTP request through a recording proxy (`http_requests`); tags come from the operators;
+//! presentations are recorded with the real prover at the scenario instant (see [`crate::fixtures`]) and checked
+//! by the real `PresentationVerifier` against the injected clock; reconciliation outputs are opened with the
+//! participants' HPKE keys. `port_calls` is the trace of driving-port methods the replay used.
 
-use crate::doubles::{
-    derive, sha256, AcceptingVerifier, AgreeingCoSigner, FactorNode, HarnessClock, MemProofs,
-    NullLogs, NullMetrics, RecordingAnchor, SeededRng, SimulatedEnclave,
+use crate::fixtures::{
+    self, credentials_json, presentations_dir, read_fixture, recorded_records, Live, Page,
+    PortalTls, ADAPTER_OPEN, ADAPTER_PAID, CREDENTIALS_ENV, PAID_ADAPTER,
 };
+use crate::proxy::Proxy;
 use crate::report::{Detection, Exposure, FraudCounts, Report, StrategyReport, TimelineRow};
 use crate::scenario::{
     Action, Behavior, CustomerEvent, Entry, EntryExpect, InvoiceDef, Scenario, ScenarioError,
     ScenarioErrorKind, Source,
 };
+use crate::support::{derive, sha256, HarnessClock, NullLogs, SeededRng};
+use crate::world::{key_shares, node_yaml, profile_yaml, NodeSettings, Scratch, Truth};
 use ed25519_dalek::SigningKey;
-use factorcheck_alertsink::RecordingSink;
 use factorcheck_app::{
-    App, AppDeps, ClosePurchase, CreateProgram, EvidenceService, FinancingService,
-    IngestSourceRecords, ProgramService, ReconciliationService, RecordReceipt, Register,
-    RegisterParticipant, RegistryService, ScheduleRun, Scheduler, SubmitOffer,
+    ClosePurchase, CreateProgram, EvidenceService, FinancingService, IngestSourceRecords,
+    OpenRegistrationIntent, ProgramService, ReconciliationService, RecordReceipt, Register,
+    RegisterParticipant, RegistryService, SubmitOffer,
 };
-use factorcheck_config::Config;
 use factorcheck_domain::financing::PurchaseState;
-use factorcheck_domain::receivables::{
-    derive_invoice_key, NormalizationProfile, ProfileVersion, Transform, TransformOp,
-};
-use factorcheck_domain::reconciliation::RunPeriod;
+use factorcheck_domain::receivables::{derive_invoice_key, NormalizationProfile};
+use factorcheck_domain::reconciliation::EvidenceItem;
 use factorcheck_domain::shared::{
     BasisPoints, ContentHash, CustomerId, CustomerInvoiceRef, CustomerKind, Date, Ed25519PublicKey,
     EvidenceGrade, EvidenceId, EvidenceMethod, FreshnessLimit, HexBytes, Instant, InvoiceKey,
-    InvoiceStatus, KeyEpoch, Money, ParticipantId, ParticipantRole, PoNumber, ProgramId,
+    InvoiceStatus, KeyEpoch, Money, Nonce, ParticipantId, ParticipantRole, PoNumber, ProgramId,
     ProgramTerms, ProofRef, PurchaseId, SourceId, SourceType, Tag, TreeSize,
 };
-use factorcheck_membus::MemBus;
-use factorcheck_memstore::MemStore;
-use factorcheck_ports::{
-    AppError, BankFlow, CanonicalFact, CreditFact, EvidenceDraft, FactorBookRow, FlowDirection,
-    InvoiceFact, SourceRecord, StatusFact, TagLogStore,
+use factorcheck_node::{
+    HttpOperator, KeyringSigner, Node, NodeConfig, NodeRuntime, RemoteServices,
 };
-use factorcheck_taglog::MemTagLog;
+use factorcheck_ports::{
+    AppError, BankFlow, CanonicalFact, CreditFact, EvidenceDraft, EvidenceVerifier, Expectation,
+    FactorBookRow, FlowDirection, InvoiceFact, OprfOperator, PortError, ProofBlob, Signer,
+    SourceError, SourceRecord, StatusFact,
+};
+use factorcheck_src_portal::PortalConfig;
+use factorcheck_voprf_client::{derive_tag, Intent, OperatorEndpoint, TagError};
+use factorcheck_zktls::PresentationVerifier;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// What one `probe` entry did against the operators (FR-REG-06, scenario 11).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,34 +72,62 @@ pub enum HarnessError {
     Expectation { index: usize, message: String },
 }
 
-fn world_error(message: impl Into<String>) -> HarnessError {
+pub(crate) fn world_error(message: impl Into<String>) -> HarnessError {
     HarnessError::Scenario(ScenarioError {
         kind: ScenarioErrorKind::InvalidValue,
         message: message.into(),
     })
 }
 
-/// Customer-side truth of one invoice, moved by `customer_event` entries.
-struct InvoiceState {
-    def: InvoiceDef,
-    customer: CustomerId,
-    reference: CustomerInvoiceRef,
-    po: PoNumber,
-    key: InvoiceKey,
-    status: InvoiceStatus,
-    paid: Option<i128>,
-    paid_date: Option<Date>,
-    credit: Option<(i128, Date)>,
-    claimed: Option<i128>,
+/// How one timeline entry failed: with a stable error code the report records, or because the world itself could
+/// not be run (a missing recording, a node that did not start).
+pub(crate) enum Failure {
+    Code(&'static str),
+    Fatal(HarnessError),
+}
+
+impl From<AppError> for Failure {
+    fn from(e: AppError) -> Failure {
+        Failure::Code(e.code())
+    }
+}
+
+impl From<SourceError> for Failure {
+    fn from(e: SourceError) -> Failure {
+        Failure::Code(e.code())
+    }
+}
+
+pub(crate) type Outcome = Result<(), Failure>;
+
+/// One invoice of the customer side: its definition, derived key and moving truth.
+pub(crate) struct InvoiceState {
+    pub(crate) def: InvoiceDef,
+    pub(crate) customer: CustomerId,
+    pub(crate) reference: CustomerInvoiceRef,
+    pub(crate) po: PoNumber,
+    pub(crate) key: InvoiceKey,
+    pub(crate) truth: Truth,
+    pub(crate) claimed: Option<i128>,
 }
 
 /// An offer the supplier made, by timeline `id`.
-struct OfferState {
-    purchase: PurchaseId,
-    invoice: String,
-    factor: String,
-    face: i128,
-    advance: i128,
+pub(crate) struct OfferState {
+    pub(crate) purchase: PurchaseId,
+    pub(crate) invoice: String,
+    pub(crate) factor: String,
+    pub(crate) face: i128,
+    pub(crate) advance: i128,
+    pub(crate) registered: bool,
+    pub(crate) closed: bool,
+    pub(crate) receipts: Vec<(Date, i128)>,
+}
+
+/// One alert a participant opened from its own sealed run output.
+pub(crate) struct OpenedAlert {
+    pub(crate) recipient: String,
+    pub(crate) kind: String,
+    pub(crate) purchases: Vec<String>,
 }
 
 /// What the replay recorded about one executed entry.
@@ -105,37 +141,53 @@ struct Executed {
     tree_after: u64,
 }
 
-/// One scenario world: the real [`App`] over in-memory adapters, a fake clock moved by timeline `at`, seeded
-/// randomness, and the mock sources, bank and factor exports driven by the scenario (D-s4-l4d-2).
+/// A participant of the world.
+pub(crate) struct Party {
+    pub(crate) id: ParticipantId,
+    pub(crate) signer: Option<Arc<KeyringSigner>>,
+}
+
+/// One scenario world on the real node.
 pub struct Harness {
-    scenario: Scenario,
-    app: App<MemStore>,
-    clock: HarnessClock,
-    tag_log: Arc<MemTagLog>,
-    program: ProgramId,
-    supplier: ParticipantId,
-    factors: BTreeMap<String, ParticipantId>,
-    invoices: BTreeMap<String, InvoiceState>,
-    offers: BTreeMap<String, OfferState>,
+    pub(crate) scenario: Scenario,
+    pub(crate) clock: HarnessClock,
+    node: Option<Node>,
+    pub(crate) remote: RemoteServices,
+    proxy: Proxy,
+    live: Option<Live>,
+    scratch: Scratch,
+    fixtures_dir: std::path::PathBuf,
+    roots_pem: String,
+    pub(crate) program: ProgramId,
+    pub(crate) supplier: ParticipantId,
+    pub(crate) factors: BTreeMap<String, Party>,
+    pub(crate) invoices: BTreeMap<String, InvoiceState>,
+    pub(crate) offers: BTreeMap<String, OfferState>,
     evidence: BTreeMap<String, Vec<EvidenceId>>,
-    verifier: Arc<AcceptingVerifier>,
+    pub(crate) proofs: BTreeMap<String, Vec<EvidenceItem>>,
+    pub(crate) latest_page: BTreeMap<String, Page>,
+    tags: BTreeMap<String, Tag>,
+    faulty: BTreeSet<u8>,
+    pub(crate) rng: SeededRng,
     calls: Vec<String>,
+    http: Vec<String>,
+    verified: u64,
+    operator_events: Vec<String>,
+    probes: Vec<ProbeResult>,
+    pub(crate) run_alerts: Vec<OpenedAlert>,
+    pub(crate) runs: usize,
+    credit_notes: BTreeSet<String>,
     executed: Vec<Executed>,
     report: Option<Report>,
 }
 
-struct Identity {
-    id: ParticipantId,
-    request_public: Ed25519PublicKey,
-}
-
-fn identity(rng: &mut SeededRng) -> Identity {
+fn identity(rng: &mut SeededRng) -> (SigningKey, ParticipantId) {
     let key = SigningKey::from_bytes(&rng.bytes32());
-    let public = key.verifying_key().to_bytes();
-    Identity {
-        id: ParticipantId::from_bytes(derive::<16>("participant", &[&public])),
-        request_public: Ed25519PublicKey::from_bytes(public),
-    }
+    let id = ParticipantId::from_bytes(derive::<16>(
+        "participant",
+        &[&key.verifying_key().to_bytes()],
+    ));
+    (key, id)
 }
 
 fn customer_id(kind_is_ein: bool, digits: &str) -> Result<CustomerId, HarnessError> {
@@ -147,11 +199,11 @@ fn customer_id(kind_is_ein: bool, digits: &str) -> Result<CustomerId, HarnessErr
     CustomerId::new(kind, digits).map_err(|e| world_error(format!("customer id: {e:?}")))
 }
 
-fn money(minor: i128) -> Result<Money, AppError> {
+pub(crate) fn money(minor: i128) -> Result<Money, AppError> {
     Money::usd(minor).map_err(|_| AppError::InvalidRequest)
 }
 
-fn terms_of(scenario: &Scenario, config: &Config) -> Result<ProgramTerms, HarnessError> {
+fn terms_of(scenario: &Scenario) -> Result<ProgramTerms, HarnessError> {
     let t = &scenario.terms;
     let eligible = t
         .eligible
@@ -164,11 +216,9 @@ fn terms_of(scenario: &Scenario, config: &Config) -> Result<ProgramTerms, Harnes
         eligible,
         grade,
         bp(t.advance_rate_bp)?,
-        bp(t.concentration_limit_bp
-            .unwrap_or(config.concentration_limit.per_customer_bp))?,
-        t.remittance_window_business_days
-            .unwrap_or(config.remittance_window_business_days),
-        FreshnessLimit::from_secs(config.evidence_freshness_secs)
+        bp(t.concentration_limit_bp.unwrap_or(2_500))?,
+        t.remittance_window_business_days.unwrap_or(5),
+        FreshnessLimit::from_secs(t.evidence_freshness_secs.unwrap_or(24 * 3600))
             .map_err(|e| world_error(format!("freshness: {e:?}")))?,
         Money::usd(t.roll_forward_tolerance)
             .map_err(|e| world_error(format!("tolerance: {e:?}")))?,
@@ -176,68 +226,170 @@ fn terms_of(scenario: &Scenario, config: &Config) -> Result<ProgramTerms, Harnes
     .map_err(|e| world_error(format!("terms: {e:?}")))
 }
 
-fn profile_of(
-    scenario: &Scenario,
-    customer: &CustomerId,
-    kind_is_ein: bool,
-    digits: &str,
-    version: u32,
-) -> Result<NormalizationProfile, HarnessError> {
-    let mut transforms = Vec::new();
-    let inline = scenario
-        .profiles
-        .iter()
-        .find(|p| p.kind_is_ein == kind_is_ein && p.digits == digits && p.version == version);
-    for (op, args) in inline.map(|p| p.transforms.as_slice()).unwrap_or_default() {
-        let op = TransformOp::parse(op).ok_or_else(|| world_error("transform op"))?;
-        transforms.push(Transform {
-            op,
-            args: args.clone(),
-        });
+fn set_credentials_once() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| std::env::set_var(CREDENTIALS_ENV, credentials_json()));
+}
+
+/// One GET over a fresh connection; the body parsed as JSON.
+fn get_json(addr: std::net::SocketAddr, target: &str) -> Option<serde_json::Value> {
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .ok()?;
+    let request = format!("GET {target} HTTP/1.1\r\nHost: node\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut bytes = Vec::new();
+    stream.read_to_end(&mut bytes).ok()?;
+    let split = bytes.windows(4).position(|w| w == b"\r\n\r\n")?;
+    serde_json::from_slice(&bytes[split + 4..]).ok()
+}
+
+type Evaluation = (
+    factorcheck_ports::EvaluatedElement,
+    factorcheck_ports::DleqProof,
+);
+
+/// An operator that answers with a corrupted DLEQ proof: the equivocation of scenario 10 as the client sees it.
+struct Equivocating<'a>(&'a HttpOperator);
+
+impl OprfOperator for Equivocating<'_> {
+    fn share_key(&self, epoch: KeyEpoch) -> Result<factorcheck_ports::SharePublicKey, PortError> {
+        self.0.share_key(epoch)
     }
-    NormalizationProfile::new(*customer, ProfileVersion::new(version), transforms)
-        .map_err(|e| world_error(format!("normalization profile: {e:?}")))
+
+    fn evaluate(
+        &self,
+        intent: &factorcheck_ports::IntentToken,
+        blinded: &factorcheck_ports::BlindedElement,
+    ) -> Result<Evaluation, PortError> {
+        let (evaluated, mut proof) = self.0.evaluate(intent, blinded)?;
+        proof.0[0] ^= 0x01;
+        Ok((evaluated, proof))
+    }
+
+    fn evaluate_for_run(
+        &self,
+        intent: &factorcheck_ports::EnclaveIntentToken,
+        blinded: &factorcheck_ports::BlindedElement,
+    ) -> Result<Evaluation, PortError> {
+        let (evaluated, mut proof) = self.0.evaluate_for_run(intent, blinded)?;
+        proof.0[0] ^= 0x01;
+        Ok((evaluated, proof))
+    }
 }
 
 impl Harness {
-    /// Builds the world: creates the program, registers the supplier and the factors and prepares the customer
-    /// side.
+    /// Builds the world: starts the node, registers the supplier and the factors and creates the program.
     pub fn new(scenario: &Scenario) -> Result<Harness, HarnessError> {
         let scenario = scenario.clone();
-        let mut rng = SeededRng::for_scenario(&scenario.id);
+        set_credentials_once();
         let first = scenario.timeline.first().map_or(0, |e| e.at.millis());
         let clock = HarnessClock::new(first);
-        let tag_log = Arc::new(MemTagLog::new());
-
-        let mut config = Config::default();
-        if let Some(secs) = scenario.terms.evidence_freshness_secs {
-            config.evidence_freshness_secs = secs;
-        }
-        let terms = terms_of(&scenario, &config)?;
-
-        let supplier = identity(&mut rng);
-        let mut factors = BTreeMap::new();
-        let mut identities = Vec::new();
-        let mut signers: BTreeMap<ParticipantId, Arc<dyn factorcheck_ports::Signer + Send + Sync>> =
-            BTreeMap::new();
-        let mut pseudonym_keys = BTreeMap::new();
-        for f in &scenario.factors {
-            let who = identity(&mut rng);
-            let node = FactorNode::new(who.id, rng.bytes32());
-            pseudonym_keys.insert(who.id, node.public());
-            signers.insert(who.id, Arc::new(node));
-            factors.insert(f.handle.clone(), who.id);
-            identities.push((f.handle.clone(), who));
-        }
+        let fixtures_dir = presentations_dir();
+        let missing = |what: &str, e: SourceError| {
+            world_error(format!(
+                "{what} ({}): run scripts/record-presentations.sh",
+                e.code()
+            ))
+        };
+        let roots_pem = read_fixture(&fixtures_dir, "ca.pem").map_err(|e| missing("ca.pem", e))?;
+        let notary_key =
+            fixtures::notary_key(&fixtures_dir).map_err(|e| missing("notary.pub", e))?;
+        let scratch =
+            Scratch::new().map_err(|e| world_error(format!("scratch directory: {}", e.kind())))?;
+        let mut rng = SeededRng::new(&scenario.id, "world");
 
         let mut customers = BTreeMap::new();
-        let mut profiles = BTreeMap::new();
         for c in &scenario.customers {
             let id = customer_id(c.kind_is_ein, &c.digits)?;
-            let profile = profile_of(&scenario, &id, c.kind_is_ein, &c.digits, c.version)?;
-            customers.insert(c.handle.clone(), (id, profile.clone()));
-            profiles.insert(id, profile);
+            let shipped = c.kind_is_ein && c.digits == "123456789" && c.version == 3;
+            if !shipped {
+                let inline = scenario.profiles.iter().find(|p| {
+                    p.kind_is_ein == c.kind_is_ein && p.digits == c.digits && p.version == c.version
+                });
+                let text = profile_yaml(
+                    &format!("{}{}", if c.kind_is_ein { "E" } else { "D" }, c.digits),
+                    c.version,
+                    inline.map(|p| p.transforms.as_slice()).unwrap_or_default(),
+                );
+                std::fs::write(
+                    scratch
+                        .normalization()
+                        .join(format!("{}@{}.yaml", c.handle, c.version)),
+                    text,
+                )
+                .map_err(|e| world_error(format!("profile file: {}", e.kind())))?;
+            }
+            customers.insert(c.handle.clone(), id);
         }
+        let profiles: Vec<NormalizationProfile> =
+            factorcheck_normalization_yaml::load_dir(&scratch.normalization())
+                .map_err(|e| world_error(format!("normalization profiles: {}", e.code())))?;
+
+        let mut live = Live::start(&fixtures_dir).map_err(|e| missing("notary", e))?;
+        let portal_addr = live
+            .serve(Vec::new(), PortalTls::Tls12)
+            .map_err(|e| missing("portal", e))?;
+
+        let (supplier_key, supplier) = identity(&mut rng);
+        let mut keyring = BTreeMap::new();
+        keyring.insert(supplier, supplier_key.clone());
+        let mut factors = BTreeMap::new();
+        let mut signers: BTreeMap<ParticipantId, Arc<dyn Signer + Send + Sync>> = BTreeMap::new();
+        let mut identities = Vec::new();
+        for f in &scenario.factors {
+            let (key, id) = identity(&mut rng);
+            let signer = Arc::new(KeyringSigner::new(id, rng.bytes32()));
+            signers.insert(id, signer.clone());
+            keyring.insert(id, key.clone());
+            factors.insert(
+                f.handle.clone(),
+                Party {
+                    id,
+                    signer: Some(signer),
+                },
+            );
+            identities.push((f.handle.clone(), id, key));
+        }
+
+        let shares = key_shares(&mut rng);
+        let roots_file = fixtures_dir.join("ca.pem");
+        let yaml = node_yaml(&NodeSettings {
+            scenario: &scenario,
+            scratch: &scratch,
+            roots_file: &roots_file,
+            notary_key_hex: notary_key
+                .as_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
+            notary_addr: live.notary.addr(),
+            portal_addr,
+            shares,
+        });
+        let config = NodeConfig::from_yaml_str(&yaml)
+            .map_err(|e| world_error(format!("node configuration: {}", e.code())))?;
+        let node = Node::start(
+            config,
+            NodeRuntime {
+                clock: Arc::new(clock.clone()),
+                signers,
+                rng_seed: rng.bytes32(),
+                logs: Arc::new(NullLogs),
+                warnings: Box::new(std::io::sink()),
+                base_dir: scratch.root().to_path_buf(),
+            },
+        )
+        .map_err(|e| world_error(format!("node start: {}", e.code())))?;
+        let proxy = Proxy::start(node.api_addr())
+            .map_err(|e| world_error(format!("proxy: {}", e.kind())))?;
+        let remote = RemoteServices::new(
+            proxy.addr(),
+            keyring,
+            Arc::new(clock.clone()),
+            rng.bytes32(),
+        );
 
         let mut invoices = BTreeMap::new();
         let supplier_claims: BTreeMap<&str, i128> = scenario
@@ -249,140 +401,158 @@ impl Harness {
             })
             .collect();
         for def in &scenario.invoices {
-            let (customer, profile) = customers
+            let customer = *customers
                 .get(&def.customer)
                 .ok_or_else(|| world_error("invoice customer"))?;
+            let profile = profiles
+                .iter()
+                .find(|p| *p.customer() == customer)
+                .ok_or_else(|| world_error("no normalization profile for the customer"))?;
             let reference = CustomerInvoiceRef::new(&def.customer_ref)
                 .map_err(|e| world_error(format!("customer_ref: {e:?}")))?;
             let po = PoNumber::new(&def.po_no).map_err(|e| world_error(format!("po_no: {e:?}")))?;
             let norm =
                 |r: Result<_, _>| r.map_err(|e| world_error(format!("normalization: {e:?}")));
             let key = derive_invoice_key(
-                customer,
+                &customer,
                 &norm(profile.normalize_po(&po))?,
                 &norm(profile.normalize_ref(&reference))?,
             );
-            let status =
-                InvoiceStatus::parse(&def.status).ok_or_else(|| world_error("invoice status"))?;
             invoices.insert(
                 def.handle.clone(),
                 InvoiceState {
                     def: def.clone(),
-                    customer: *customer,
+                    customer,
                     reference,
                     po,
                     key,
-                    status,
-                    paid: def.paid,
-                    paid_date: def.paid_date,
-                    credit: None,
+                    truth: Truth::from_def(def),
                     claimed: supplier_claims.get(def.handle.as_str()).copied(),
                 },
             );
         }
 
-        let store = MemStore::new();
-        let verifier = Arc::new(AcceptingVerifier::new());
-        let deps = AppDeps {
-            clock: Arc::new(clock.clone()),
-            tag_log: tag_log.clone(),
-            signers,
-            metrics: Arc::new(NullMetrics),
-            logs: Arc::new(NullLogs),
-            verifier: verifier.clone(),
-            proofs: Arc::new(MemProofs::default()),
-            enclave: Arc::new(SimulatedEnclave),
-            alert_sink: Arc::new(RecordingSink::new()),
-            publisher: Arc::new(MemBus::new()),
-            anchor: Arc::new(RecordingAnchor::default()),
-            cosigners: (1..=3)
-                .map(|n| {
-                    Arc::new(AgreeingCoSigner::operator(n))
-                        as Arc<dyn factorcheck_ports::AnchorCoSigner + Send + Sync>
-                })
-                .collect(),
-            profiles,
-        };
-        let app = App::new(store, deps, config);
-
-        let boot = |e: AppError| world_error(format!("world setup: {}", e.code()));
-        let register = |who: &Identity,
-                        role: ParticipantRole,
-                        label: &str,
-                        program: Option<ProgramId>,
-                        pseudonym: Option<Ed25519PublicKey>,
-                        key: String| {
-            app.register_participant(RegisterParticipant {
-                idempotency_key: key,
-                actor: who.id,
-                program_id: program,
-                role,
-                label: label.to_string(),
-                signing_key: who.request_public,
-                pseudonym_key: pseudonym,
-                anchor_address: None,
-            })
-        };
-        register(
-            &supplier,
-            ParticipantRole::Supplier,
-            "supplier",
-            None,
-            None,
-            "boot-supplier".to_string(),
-        )
-        .map_err(boot)?;
-        for (handle, who) in &identities {
-            register(
-                who,
-                ParticipantRole::Factor,
-                handle,
-                None,
-                None,
-                format!("boot-factor-{handle}"),
-            )
-            .map_err(boot)?;
-        }
-        let program = app
-            .create_program(CreateProgram {
-                idempotency_key: "boot-program".to_string(),
-                actor: supplier.id,
-                terms,
-                key_epoch: KeyEpoch::new(scenario.key_epoch),
-            })
-            .map_err(boot)?;
-        for (handle, who) in &identities {
-            register(
-                who,
-                ParticipantRole::Factor,
-                handle,
-                Some(program),
-                pseudonym_keys.get(&who.id).copied(),
-                format!("boot-join-{handle}"),
-            )
-            .map_err(boot)?;
-        }
-
-        Ok(Harness {
+        let run_rng = SeededRng::new(&scenario.id, "run");
+        let mut harness = Harness {
             scenario,
-            app,
             clock,
-            tag_log,
-            program,
-            supplier: supplier.id,
+            node: Some(node),
+            remote,
+            proxy,
+            live: Some(live),
+            scratch,
+            fixtures_dir,
+            roots_pem,
+            program: ProgramId::from_bytes([0u8; 32]),
+            supplier,
             factors,
             invoices,
             offers: BTreeMap::new(),
             evidence: BTreeMap::new(),
-            verifier,
+            proofs: BTreeMap::new(),
+            latest_page: BTreeMap::new(),
+            tags: BTreeMap::new(),
+            faulty: BTreeSet::new(),
+            rng: run_rng,
             calls: Vec::new(),
+            http: Vec::new(),
+            verified: 0,
+            operator_events: Vec::new(),
+            probes: Vec::new(),
+            run_alerts: Vec::new(),
+            runs: 0,
+            credit_notes: BTreeSet::new(),
             executed: Vec::new(),
             report: None,
-        })
+        };
+        harness.bootstrap(&supplier_key, &identities)?;
+        harness.sync();
+        Ok(harness)
     }
 
-    /// Replays the whole timeline against the app and returns the report. Callable once; a second call returns
-    /// the same report.
+    fn bootstrap(
+        &mut self,
+        supplier_key: &SigningKey,
+        identities: &[(String, ParticipantId, SigningKey)],
+    ) -> Result<(), HarnessError> {
+        let boot = |e: AppError| world_error(format!("world setup: {}", e.code()));
+        let public =
+            |key: &SigningKey| Ed25519PublicKey::from_bytes(key.verifying_key().to_bytes());
+        self.remote
+            .register_participant(RegisterParticipant {
+                idempotency_key: "boot-supplier".to_string(),
+                actor: self.supplier,
+                program_id: None,
+                role: ParticipantRole::Supplier,
+                label: "supplier".to_string(),
+                signing_key: public(supplier_key),
+                pseudonym_key: None,
+                anchor_address: None,
+            })
+            .map_err(boot)?;
+        for (handle, id, key) in identities {
+            self.remote
+                .register_participant(RegisterParticipant {
+                    idempotency_key: format!("boot-factor-{handle}"),
+                    actor: *id,
+                    program_id: None,
+                    role: ParticipantRole::Factor,
+                    label: handle.clone(),
+                    signing_key: public(key),
+                    pseudonym_key: None,
+                    anchor_address: None,
+                })
+                .map_err(boot)?;
+        }
+        self.program = self
+            .remote
+            .create_program(CreateProgram {
+                idempotency_key: "boot-program".to_string(),
+                actor: self.supplier,
+                terms: terms_of(&self.scenario)?,
+                key_epoch: KeyEpoch::new(self.scenario.key_epoch),
+            })
+            .map_err(boot)?;
+        for (handle, id, key) in identities {
+            let signer = self
+                .factors
+                .get(handle)
+                .and_then(|p| p.signer.clone())
+                .ok_or_else(|| world_error("factor signer"))?;
+            let (_, pseudonym_key) = signer
+                .identity(&self.program)
+                .map_err(|_| world_error("factor identity"))?;
+            self.remote
+                .register_participant(RegisterParticipant {
+                    idempotency_key: format!("boot-join-{handle}"),
+                    actor: *id,
+                    program_id: Some(self.program),
+                    role: ParticipantRole::Factor,
+                    label: handle.clone(),
+                    signing_key: public(key),
+                    pseudonym_key: Some(pseudonym_key),
+                    anchor_address: None,
+                })
+                .map_err(boot)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn node(&self) -> &Node {
+        self.node
+            .as_ref()
+            .expect("the node runs until the harness is dropped")
+    }
+
+    pub(crate) fn call(&mut self, name: &str) {
+        self.calls.push(name.to_string());
+    }
+
+    fn sync(&mut self) {
+        self.http = self.proxy.requests();
+    }
+
+    /// Replays the whole timeline and returns the report. Callable once; a second call returns the same report.
     pub fn run(&mut self) -> Result<Report, HarnessError> {
         if let Some(report) = &self.report {
             return Ok(report.clone());
@@ -393,8 +563,12 @@ impl Harness {
             self.clock.set(entry.at);
             let before = self.tree_size().get();
             let (outcome, offer, invoice) = self.apply(index, entry);
+            let code = match outcome {
+                Ok(()) => None,
+                Err(Failure::Code(code)) => Some(code.to_string()),
+                Err(Failure::Fatal(error)) => return Err(error),
+            };
             let after = self.tree_size().get();
-            let code = outcome.err().map(|e| e.code().to_string());
             check_entry_expect(index, entry.expect.as_ref(), code.as_deref())?;
             let simulated = code.is_none() && matches!(entry.action, Action::ScheduleRun { .. });
             rows.push(TimelineRow {
@@ -413,20 +587,41 @@ impl Harness {
                 tree_before: before,
                 tree_after: after,
             });
+            self.sync();
         }
-        let strategy = self.strategy_d()?;
+        let strategy = self.strategy_d();
         self.check_scenario_expect(&strategy)?;
+        self.sync();
         let report = Report {
             scenario: self.scenario.id.clone(),
             timeline: rows,
             strategies: vec![strategy],
+            notes: self.notes(),
         };
         self.report = Some(report.clone());
         Ok(report)
     }
 
-    fn call(&mut self, name: &str) {
-        self.calls.push(name.to_string());
+    /// Modelling notes the Markdown report carries (the JSON report schema is frozen).
+    fn notes(&self) -> Vec<String> {
+        let mut notes = Vec::new();
+        for invoice in &self.credit_notes {
+            notes.push(format!(
+                "A credit note on {invoice} is modelled as a reduced approved amount in the next presentation: the mock portal has no credit field."
+            ));
+        }
+        if self.invoices.values().any(|i| {
+            matches!(
+                i.truth.status,
+                InvoiceStatus::Paid | InvoiceStatus::PartiallyPaid
+            )
+        }) {
+            notes.push(
+                "A paid invoice shows its paid amount and payment date in the mock portal's amount and due date fields, read by the portal-a-paid adapter."
+                    .to_string(),
+            );
+        }
+        notes
     }
 
     fn key(&self, index: usize) -> String {
@@ -434,19 +629,18 @@ impl Harness {
     }
 
     fn actor_of(&self, factor: &str) -> Result<ParticipantId, AppError> {
-        self.factors.get(factor).copied().ok_or(AppError::NotFound)
+        self.factors
+            .get(factor)
+            .map(|p| p.id)
+            .ok_or(AppError::NotFound)
     }
 
     /// Runs one entry. The outcome is the port's result; the invoice and offer handles feed the detection logic.
-    fn apply(
-        &mut self,
-        index: usize,
-        entry: &Entry,
-    ) -> (Result<(), AppError>, Option<String>, Option<String>) {
+    fn apply(&mut self, index: usize, entry: &Entry) -> (Outcome, Option<String>, Option<String>) {
         let key = self.key(index);
         match &entry.action {
             Action::Ingest { invoice, source } => {
-                let outcome = self.ingest(index, key, invoice, *source);
+                let outcome = self.ingest(key, invoice, *source);
                 (outcome, None, Some(invoice.clone()))
             }
             Action::SubmitOffer {
@@ -485,23 +679,27 @@ impl Harness {
             }
             Action::Tick => {
                 self.call("Scheduler::tick");
-                (Scheduler::tick(&self.app, self.clock.instant()), None, None)
+                let outcome = self.node().tick().map_err(Failure::from);
+                (outcome, None, None)
             }
             Action::ScheduleRun { start, end } => {
-                self.call("ReconciliationService::schedule");
-                let outcome = self.app.schedule(ScheduleRun {
-                    idempotency_key: key,
-                    actor: self.supplier,
-                    program_id: self.program,
-                    period: RunPeriod {
-                        start: *start,
-                        end: *end,
-                    },
-                });
-                (outcome.map(|_| ()), None, None)
+                let outcome = self.schedule_run(key, *start, *end);
+                (outcome, None, None)
             }
-            Action::SetPortalTls { invoice } => (Ok(()), None, Some(invoice.clone())),
-            Action::OperatorFault | Action::Probe => (Ok(()), None, None),
+            Action::SetPortalTls { invoice, tls13 } => {
+                if let Some(inv) = self.invoices.get_mut(invoice) {
+                    inv.truth.tls13 = *tls13;
+                }
+                (Ok(()), None, Some(invoice.clone()))
+            }
+            Action::OperatorFault { operator } => {
+                self.faulty.insert(*operator);
+                (Ok(()), None, None)
+            }
+            Action::Probe { factor, guesses } => {
+                let outcome = self.probe(factor, *guesses);
+                (outcome, None, None)
+            }
         }
     }
 
@@ -509,67 +707,186 @@ impl Harness {
         self.offers.get(offer).map(|o| o.invoice.clone())
     }
 
-    fn ingest(
-        &mut self,
-        index: usize,
-        key: String,
-        invoice: &str,
-        source: Source,
-    ) -> Result<(), AppError> {
-        let records = self.source_records(index, invoice, source)?;
+    // ---- ingest ---------------------------------------------------------------------------------------
+
+    fn ingest(&mut self, key: String, invoice: &str, source: Source) -> Outcome {
+        let records = if source == Source::Portal {
+            self.portal_records(invoice)?
+        } else {
+            self.source_records(invoice, source)?
+        };
         self.call("EvidenceService::ingest");
-        let ids = self.app.ingest(IngestSourceRecords {
+        let ids = self.remote.ingest(IngestSourceRecords {
             idempotency_key: key,
             actor: self.supplier,
             program_id: self.program,
-            records,
+            records: records.clone(),
         })?;
+        let mut distinct = Vec::new();
+        for id in ids {
+            if !distinct.contains(&id) {
+                distinct.push(id);
+            }
+        }
         let customer_side = matches!(source, Source::Portal | Source::Cxml | Source::Ubl);
         let slot = self.evidence.entry(invoice.to_string()).or_default();
         if customer_side || slot.is_empty() {
-            *slot = ids;
+            *slot = distinct;
+        }
+        if source == Source::Portal {
+            self.keep_proofs(invoice, &records);
         }
         Ok(())
     }
 
-    /// The mock source of the scenario: what `source` would report about `invoice` right now.
-    fn source_records(
-        &self,
-        index: usize,
-        invoice: &str,
-        source: Source,
-    ) -> Result<Vec<SourceRecord>, AppError> {
+    /// The portal records of `invoice` now: the recording made at this instant, or, where the portal serves no
+    /// presentation (TLS 1.3 only, an invoice the customer has no record of), the real prover's failure.
+    fn portal_records(&mut self, invoice: &str) -> Result<Vec<SourceRecord>, Failure> {
+        let now = self.clock.instant();
+        let today = now
+            .date()
+            .map_err(|_| Failure::Code(AppError::InvalidRequest.code()))?;
+        let (def, truth) = {
+            let inv = self.invoices.get(invoice).ok_or(AppError::NotFound)?;
+            (inv.def.clone(), inv.truth.clone())
+        };
+        let page = truth.page(&def, now.millis() / 1000, today)?;
+        if truth.credited() {
+            self.credit_notes.insert(invoice.to_string());
+        }
+        let records = if !def.in_truth || truth.tls13 {
+            let shown = if def.in_truth {
+                vec![page.invoice()]
+            } else {
+                Vec::new()
+            };
+            let tls = if truth.tls13 {
+                PortalTls::Tls13
+            } else {
+                PortalTls::Tls12
+            };
+            let normalization = self.scratch.normalization();
+            let clock = Box::new(self.clock.clone());
+            let live = self
+                .live
+                .as_mut()
+                .ok_or(Failure::Code(SourceError::Unavailable.code()))?;
+            live.serve(shown, tls)?;
+            live.fetch(&page, clock, &normalization)?
+        } else {
+            recorded_records(&self.fixtures_dir, &page).map_err(|e| {
+                Failure::Fatal(world_error(format!(
+                    "no recorded presentation for {} at {} ({}): run scripts/record-presentations.sh",
+                    page.reference,
+                    page.at_secs,
+                    e.code()
+                )))
+            })?
+        };
+        self.verify_client_side(&page, &records)?;
+        self.latest_page.insert(invoice.to_string(), page);
+        Ok(records)
+    }
+
+    /// Proves again every invoice whose latest portal proof would be older than the freshness limit at the
+    /// current clock reading, from the recording made at this instant, and keeps the new proof next to the old.
+    pub(crate) fn refresh_proofs(&mut self) -> Outcome {
+        let now = self.clock.instant();
+        let limit = self
+            .scenario
+            .terms
+            .evidence_freshness_secs
+            .unwrap_or(24 * 3600);
+        let handles: Vec<String> = self.latest_page.keys().cloned().collect();
+        for handle in handles {
+            let stale = self.latest_page.get(&handle).is_some_and(|p| {
+                crate::world::needs_refresh(p.at_secs, now.millis() / 1000, limit)
+            });
+            if stale {
+                let records = self.portal_records(&handle)?;
+                self.keep_proofs(&handle, &records);
+            }
+        }
+        Ok(())
+    }
+
+    /// The supplier's own check of a presentation before it is sent, with the real `PresentationVerifier` against
+    /// the injected clock (what the portal adapter does after proving).
+    fn verify_client_side(&mut self, page: &Page, records: &[SourceRecord]) -> Result<(), Failure> {
+        let Some(first) = records.first() else {
+            return Ok(());
+        };
+        let text = if page.adapter() == PAID_ADAPTER {
+            ADAPTER_PAID
+        } else {
+            ADAPTER_OPEN
+        };
+        let config = PortalConfig::parse(text)?;
+        let customer = config.resolve_customer(&self.scratch.normalization())?;
+        let mapping = config.fact_mapping(customer, factorcheck_domain::shared::Currency::Usd);
+        let verifier = PresentationVerifier::new(mapping, &self.roots_pem);
+        let notary_key = fixtures::notary_key(&self.fixtures_dir)?;
+        let freshness = FreshnessLimit::from_secs(
+            self.scenario
+                .terms
+                .evidence_freshness_secs
+                .unwrap_or(24 * 3600),
+        )
+        .map_err(|_| Failure::Code(SourceError::ConfigInvalid.code()))?;
+        verifier
+            .verify(
+                &ProofBlob {
+                    method: EvidenceMethod::ZkTlsPresentation,
+                    bytes: first.raw.as_slice().to_vec(),
+                },
+                &Expectation {
+                    source_id: config.adapter.clone(),
+                    source_type: SourceType::CustomerPortal,
+                    expected_host: Some(config.host.clone()),
+                    expected_fields: config.fields.keys().cloned().collect(),
+                    notary_key: Some(notary_key),
+                    signer_key: None,
+                    now: self.clock.instant(),
+                    freshness,
+                },
+            )
+            .map_err(|_| Failure::Code(SourceError::Malformed.code()))?;
+        self.verified += 1;
+        Ok(())
+    }
+
+    /// Keeps each distinct proof of an invoice as an evidence item of the supplier's sealed input.
+    fn keep_proofs(&mut self, invoice: &str, records: &[SourceRecord]) {
+        let items = self.proofs.entry(invoice.to_string()).or_default();
+        for record in records {
+            if items.iter().any(|i| i.proof == record.raw) {
+                continue;
+            }
+            items.push(EvidenceItem {
+                source_id: record.evidence.source_id.clone(),
+                source_type: record.evidence.source_type,
+                method: record.evidence.method,
+                captured_at: record.evidence.captured_at,
+                paid_status_reported: record.evidence.paid_status_reported,
+                proof: record.raw.clone(),
+            });
+        }
+    }
+
+    /// Records of the sources the replay does not prove: a bank, a factor book, the supplier's own system and
+    /// customer networks without a signed-message verifier. They carry no proof, so their method is
+    /// `Unverified` and they never earn a grade they did not prove (D-05, D-s4-l4facts-4).
+    fn source_records(&self, invoice: &str, source: Source) -> Result<Vec<SourceRecord>, Failure> {
         let inv = self.invoices.get(invoice).ok_or(AppError::NotFound)?;
         let now = self.clock.instant();
-        let (source_name, source_type, method) = match source {
-            Source::Portal => (
-                "portal",
-                SourceType::CustomerPortal,
-                EvidenceMethod::ZkTlsPresentation,
-            ),
-            Source::Cxml => (
-                "cxml",
-                SourceType::CustomerNetwork,
-                EvidenceMethod::SignedMessage,
-            ),
-            Source::Ubl => (
-                "ubl",
-                SourceType::CustomerNetwork,
-                EvidenceMethod::SignedMessage,
-            ),
-            Source::Supplier => (
-                "supplier",
-                SourceType::SupplierSystem,
-                EvidenceMethod::Unverified,
-            ),
-            Source::Bank => ("bank", SourceType::Bank, EvidenceMethod::Unverified),
-            Source::FactorBook => (
-                "factor-book",
-                SourceType::FactorBook,
-                EvidenceMethod::Unverified,
-            ),
+        let (source_name, source_type) = match source {
+            Source::Portal | Source::Cxml => ("cxml", SourceType::CustomerNetwork),
+            Source::Ubl => ("ubl", SourceType::CustomerNetwork),
+            Source::Supplier => ("supplier", SourceType::SupplierSystem),
+            Source::Bank => ("bank", SourceType::Bank),
+            Source::FactorBook => ("factor-book", SourceType::FactorBook),
         };
-        let customer_side = matches!(source, Source::Portal | Source::Cxml | Source::Ubl);
+        let customer_side = matches!(source, Source::Cxml | Source::Ubl);
         let facts: Vec<(&'static str, CanonicalFact)> = match source {
             Source::Bank => self.bank_facts(inv)?,
             Source::FactorBook => self.book_facts(invoice)?,
@@ -581,18 +898,17 @@ impl Harness {
         let mut records = Vec::new();
         for (kind, fact) in facts {
             let raw = format!(
-                "factorcheck-harness/v1|{}|{index}|{source_name}|{invoice}|{kind}|{}",
+                "factorcheck-harness/v2|{}|{source_name}|{invoice}|{kind}|{}",
                 self.scenario.id,
                 now.millis()
             )
             .into_bytes();
-            self.verifier.register(&raw, fact.clone(), now);
             records.push(SourceRecord {
                 fact,
                 evidence: EvidenceDraft {
                     source_id: source_id.clone(),
                     source_type,
-                    method,
+                    method: EvidenceMethod::Unverified,
                     captured_at: now,
                     proof_ref: ProofRef::from_bytes(sha256(&raw)),
                     paid_status_reported: inv.def.paid_status_reported,
@@ -610,7 +926,7 @@ impl Harness {
     ) -> Result<Vec<(&'static str, CanonicalFact)>, AppError> {
         let (original, approved) = match (customer_side, inv.claimed) {
             (false, Some(claimed)) => (claimed, claimed),
-            _ => (inv.def.original, inv.def.approved),
+            _ => (inv.def.original, inv.truth.approved),
         };
         let mut facts = vec![
             (
@@ -631,14 +947,14 @@ impl Harness {
                     customer: inv.customer,
                     customer_invoice_ref: inv.reference.clone(),
                     po_no: inv.po.clone(),
-                    status: inv.status,
-                    paid_amount: inv.paid.map(money).transpose()?,
-                    paid_date: inv.paid_date,
+                    status: inv.truth.status,
+                    paid_amount: inv.truth.paid.map(money).transpose()?,
+                    paid_date: inv.truth.paid_date,
                     remit_to_hash: None,
                 }),
             ),
         ];
-        if let Some((amount, date)) = inv.credit {
+        if let Some((amount, date)) = inv.truth.credit {
             facts.push((
                 "credit",
                 CanonicalFact::Credit(CreditFact {
@@ -657,7 +973,7 @@ impl Harness {
         &self,
         inv: &InvoiceState,
     ) -> Result<Vec<(&'static str, CanonicalFact)>, AppError> {
-        let (Some(paid), Some(date)) = (inv.paid, inv.paid_date) else {
+        let (Some(paid), Some(date)) = (inv.truth.paid, inv.truth.paid_date) else {
             return Ok(Vec::new());
         };
         Ok(vec![(
@@ -690,6 +1006,8 @@ impl Harness {
         Ok(rows)
     }
 
+    // ---- financing and registry -------------------------------------------------------------------------
+
     fn submit_offer(
         &mut self,
         entry: &Entry,
@@ -698,14 +1016,14 @@ impl Harness {
         factor: &str,
         face: i128,
         advance: i128,
-    ) -> Result<(), AppError> {
+    ) -> Outcome {
         let factor_id = self.actor_of(factor)?;
         let invoice_key = self
             .invoices
             .get(invoice)
             .map(|i| i.key)
             .ok_or(AppError::NotFound)?;
-        let purchase = PurchaseId::from_bytes(derive::<16>(
+        let derived = PurchaseId::from_bytes(derive::<16>(
             "purchase",
             &[
                 self.program.as_bytes(),
@@ -717,11 +1035,14 @@ impl Harness {
             self.offers.insert(
                 id.clone(),
                 OfferState {
-                    purchase,
+                    purchase: derived,
                     invoice: invoice.to_string(),
                     factor: factor.to_string(),
                     face,
                     advance,
+                    registered: false,
+                    closed: false,
+                    receipts: Vec::new(),
                 },
             );
         }
@@ -736,22 +1057,11 @@ impl Harness {
             evidence_ids: self.evidence.get(invoice).cloned().unwrap_or_default(),
         };
         self.call("FinancingService::submit_offer");
-        self.app.submit_offer(cmd).map(|_| ())
-    }
-
-    /// The stand-in for the operators' blind evaluation (D-s4-l4d-3): the tag is a hash of the invoice key and the
-    /// key epoch, so the same invoice always yields the same tag, whichever factor registers it.
-    fn stand_in_tag(&self, invoice: &str) -> Result<Tag, AppError> {
-        let key = self
-            .invoices
-            .get(invoice)
-            .map(|i| i.key)
-            .ok_or(AppError::NotFound)?;
-        let epoch = KeyEpoch::new(self.scenario.key_epoch);
-        let mut preimage = b"factorcheck/harness/tag/v1".to_vec();
-        preimage.extend_from_slice(&epoch.get().to_be_bytes());
-        preimage.extend_from_slice(key.as_bytes());
-        Ok(Tag::new(sha256(&preimage), epoch))
+        let purchase = self.remote.submit_offer(cmd)?;
+        if let Some(offer) = entry.id.as_ref().and_then(|id| self.offers.get_mut(id)) {
+            offer.purchase = purchase;
+        }
+        Ok(())
     }
 
     fn offer(&self, offer: &str) -> Result<(PurchaseId, ParticipantId, String), AppError> {
@@ -763,27 +1073,169 @@ impl Harness {
         ))
     }
 
-    fn register(&mut self, key: String, offer: &str) -> Result<(), AppError> {
-        let (purchase_id, actor, invoice) = self.offer(offer)?;
-        let tag = self.stand_in_tag(&invoice)?;
-        self.call("RegistryService::register");
-        self.app
-            .register(Register {
-                idempotency_key: key,
-                actor,
-                purchase_id,
-                tag,
-            })
-            .map(|_| ())
+    fn fresh_nonce(&mut self) -> Nonce {
+        let mut nonce = [0u8; 16];
+        nonce.copy_from_slice(&self.rng.bytes32()[..16]);
+        Nonce::from_bytes(nonce)
     }
 
-    fn record_receipt(
+    /// The factor client of FR-REG-02: open the intent over HTTP, blind and evaluate at the three real operators,
+    /// verify each DLEQ proof, combine two evaluations into the tag, register over HTTP.
+    fn register(&mut self, key: String, offer: &str) -> Outcome {
+        let (purchase_id, actor, invoice) = self.offer(offer)?;
+        let invoice_key = self
+            .invoices
+            .get(&invoice)
+            .map(|i| i.key)
+            .ok_or(AppError::NotFound)?;
+        let expiry = Instant::from_millis(self.clock.instant().millis() + 5 * 60 * 1000);
+        let nonce = self.fresh_nonce();
+        self.call("RegistryService::open_intent");
+        let token = self.remote.open_intent(OpenRegistrationIntent {
+            idempotency_key: format!("{key}-intent"),
+            actor,
+            purchase_id,
+            expiry,
+            nonce,
+        })?;
+        let tag = self.derive_tag(&token, &invoice_key)?;
+        self.tags.insert(offer.to_string(), tag);
+        self.call("RegistryService::register");
+        self.remote.register(Register {
+            idempotency_key: key,
+            actor,
+            purchase_id,
+            tag,
+        })?;
+        if let Some(state) = self.offers.get_mut(offer) {
+            state.registered = true;
+        }
+        Ok(())
+    }
+
+    /// One factor-client tag derivation against the node's real operators. An operator named by an
+    /// `operator_fault` answers with a corrupted proof, which the client's DLEQ check discards (I5).
+    fn derive_tag(
         &mut self,
-        key: String,
-        offer: &str,
-        amount: i128,
-        date: Date,
-    ) -> Result<(), AppError> {
+        token: &factorcheck_ports::IntentToken,
+        invoice_key: &InvoiceKey,
+    ) -> Result<Tag, AppError> {
+        let epoch = KeyEpoch::new(self.scenario.key_epoch);
+        let unavailable = |_| AppError::Port(PortError::Unavailable);
+        let clients: Vec<HttpOperator> = self
+            .node()
+            .operator_addrs()
+            .into_iter()
+            .map(HttpOperator::new)
+            .collect();
+        let faulty: Vec<Equivocating<'_>> = clients.iter().map(Equivocating).collect();
+        let mut endpoints = Vec::new();
+        for (i, client) in clients.iter().enumerate() {
+            let published = client.share_key(epoch).map_err(unavailable)?;
+            let index = u8::try_from(i + 1).unwrap_or(u8::MAX);
+            let operator: &dyn OprfOperator = if self.faulty.contains(&index) {
+                &faulty[i]
+            } else {
+                client
+            };
+            endpoints.push(OperatorEndpoint {
+                operator,
+                published,
+            });
+        }
+        let derived = derive_tag(
+            invoice_key,
+            epoch,
+            Intent::Factor(token),
+            &endpoints,
+            &mut self.rng,
+        )
+        .map_err(|e| match e {
+            TagError::InsufficientShares { .. } => AppError::Port(PortError::Unavailable),
+            TagError::Blind => AppError::Port(PortError::Internal),
+        })?;
+        for index in &derived.discarded {
+            self.operator_events.push(format!(
+                "operator-{}: equivocating evaluation discarded",
+                index.0
+            ));
+        }
+        Ok(derived.tag)
+    }
+
+    /// The enumeration attack of scenario 11: `guesses` blind evaluations of guessed invoice references as one
+    /// factor. The operators' quota (FR-REG-06) refuses the evaluations past the limit.
+    fn probe(&mut self, factor: &str, guesses: u64) -> Outcome {
+        let signer = self
+            .factors
+            .get(factor)
+            .and_then(|p| p.signer.clone())
+            .ok_or(AppError::NotFound)?;
+        self.make_program_known(factor)?;
+        let mut evaluated = 0u64;
+        for guess in 0..guesses {
+            let expiry = Instant::from_millis(self.clock.instant().millis() + 5 * 60 * 1000);
+            let nonce = self.fresh_nonce();
+            let purchase = PurchaseId::from_bytes(derive::<16>(
+                "probe-purchase",
+                &[self.scenario.id.as_bytes(), &guess.to_be_bytes()],
+            ));
+            let token = signer
+                .sign_intent(&self.program, purchase, expiry, nonce)
+                .map_err(AppError::Port)?;
+            let key = InvoiceKey::from_bytes(sha256(
+                format!("probe-guess|{}|{guess}", self.scenario.id).as_bytes(),
+            ));
+            if self.derive_tag(&token, &key).is_ok() {
+                evaluated += 1;
+            }
+        }
+        self.probes.push(ProbeResult {
+            factor: factor.to_string(),
+            attempted: guesses,
+            evaluated,
+        });
+        Ok(())
+    }
+
+    /// The operators find a factor's pseudonym key only in programs that already hold an offer
+    /// (`crates/node/src/infra.rs`), so a probe in a program without one starts with the offer a real
+    /// probing factor would have received: the supplier offers the first ingested invoice to it (D-s4-l4wire-7).
+    /// The offer is not registered and changes no tree.
+    fn make_program_known(&mut self, factor: &str) -> Outcome {
+        if !self.offers.is_empty() {
+            return Ok(());
+        }
+        let factor_id = self.actor_of(factor)?;
+        let Some((handle, evidence)) = self
+            .evidence
+            .iter()
+            .find(|(_, ids)| !ids.is_empty())
+            .map(|(h, ids)| (h.clone(), ids.clone()))
+        else {
+            return Ok(());
+        };
+        let inv = self.invoices.get(&handle).ok_or(AppError::NotFound)?;
+        let face = inv.truth.approved;
+        let advance = face * i128::from(self.scenario.terms.advance_rate_bp) / 10_000;
+        let key = format!("{}-probe-offer", self.scenario.id);
+        let cmd = SubmitOffer {
+            idempotency_key: key,
+            actor: self.supplier,
+            program_id: self.program,
+            factor: factor_id,
+            invoice_key: inv.key,
+            face: money(face)?,
+            requested_advance: money(advance)?,
+            evidence_ids: evidence,
+        };
+        self.call("FinancingService::submit_offer");
+        // Whether the offer is accepted does not matter: the operators learn the program from the event.
+        let _ = self.remote.submit_offer(cmd);
+        Ok(())
+    }
+
+    fn record_receipt(&mut self, key: String, offer: &str, amount: i128, date: Date) -> Outcome {
         let (purchase_id, actor, _) = self.offer(offer)?;
         let cmd = RecordReceipt {
             idempotency_key: key,
@@ -793,7 +1245,11 @@ impl Harness {
             amount: money(amount)?,
         };
         self.call("FinancingService::record_receipt");
-        self.app.record_receipt(cmd)
+        self.remote.record_receipt(cmd)?;
+        if let Some(state) = self.offers.get_mut(offer) {
+            state.receipts.push((date, amount));
+        }
+        Ok(())
     }
 
     fn close(
@@ -801,18 +1257,22 @@ impl Harness {
         key: String,
         offer: &str,
         reason: factorcheck_domain::financing::CloseReason,
-    ) -> Result<(), AppError> {
+    ) -> Outcome {
         let (purchase_id, actor, _) = self.offer(offer)?;
         self.call("FinancingService::close");
-        self.app.close(ClosePurchase {
+        self.remote.close(ClosePurchase {
             idempotency_key: key,
             actor,
             purchase_id,
             reason,
-        })
+        })?;
+        if let Some(state) = self.offers.get_mut(offer) {
+            state.closed = true;
+        }
+        Ok(())
     }
 
-    /// A customer-side event changes what the customer sources report from now on; no port is involved.
+    /// A customer-side event changes what the customer sources show from now on; nothing is sent.
     fn customer_event(
         &mut self,
         invoice: &str,
@@ -821,36 +1281,12 @@ impl Harness {
         date: Option<Date>,
     ) {
         let today = self.clock.instant().date().ok();
-        let Some(inv) = self.invoices.get_mut(invoice) else {
-            return;
-        };
-        let when = date.or(today);
-        match event {
-            CustomerEvent::Approve => inv.status = InvoiceStatus::Approved,
-            CustomerEvent::Schedule => inv.status = InvoiceStatus::Scheduled,
-            CustomerEvent::Reject => inv.status = InvoiceStatus::Rejected,
-            CustomerEvent::Pay => {
-                inv.status = InvoiceStatus::Paid;
-                inv.paid = Some(amount.unwrap_or(inv.def.approved));
-                inv.paid_date = when;
-            }
-            CustomerEvent::PartialPay => {
-                inv.status = InvoiceStatus::PartiallyPaid;
-                inv.paid = Some(amount.unwrap_or(0));
-                inv.paid_date = when;
-            }
-            CustomerEvent::Credit => {
-                inv.credit = when.map(|d| (amount.unwrap_or(0), d));
-            }
+        if let Some(inv) = self.invoices.get_mut(invoice) {
+            inv.truth.apply(event, amount, date, today);
         }
     }
 
     // ---- accessors -----------------------------------------------------------------------------------
-
-    /// The application under replay; tests use it to check state through the driving ports.
-    pub fn app(&self) -> &App<MemStore> {
-        &self.app
-    }
 
     /// The program the scenario runs in.
     pub fn program_id(&self) -> ProgramId {
@@ -859,7 +1295,7 @@ impl Harness {
 
     /// The participant id of a factor handle.
     pub fn participant_id(&self, factor: &str) -> Option<ParticipantId> {
-        self.factors.get(factor).copied()
+        self.factors.get(factor).map(|p| p.id)
     }
 
     /// The purchase created by the `submit_offer` timeline entry with this `id`.
@@ -867,11 +1303,13 @@ impl Harness {
         self.offers.get(offer).map(|o| o.purchase)
     }
 
-    /// Current size of the program's tag log, read from the log store.
+    /// Current size of the program's tag log, read from the node's public log head.
     pub fn tree_size(&self) -> TreeSize {
-        self.tag_log
-            .head(&self.program)
-            .map_or(TreeSize::new(0), |head| head.0)
+        let target = format!("/v1/programs/{}/log/head", self.program.to_hex());
+        let size = get_json(self.proxy.addr(), &target)
+            .and_then(|v| v["tree_size"].as_u64())
+            .unwrap_or(0);
+        TreeSize::new(size)
     }
 
     /// The fake clock's reading.
@@ -879,58 +1317,54 @@ impl Harness {
         self.clock.instant()
     }
 
-    /// Trace of the driving-port methods the replay invoked, in order, as `"<Trait>::<method>"` (for example
-    /// `"FinancingService::submit_offer"`). Every timeline action reaches the app through this port set only.
+    /// Trace of the driving-port methods the replay invoked, in order, as `"<Trait>::<method>"`.
     pub fn port_calls(&self) -> &[String] {
         &self.calls
     }
 
-    // ---- real-node accessors (L4wire scaffold, D-s4-l4wire-1; bodies owned by lane s4-l4wire) ----------------
-
     /// The invoice key the replay derived for an invoice handle (the factor client input of FR-REG-02).
     pub fn invoice_key(&self, invoice: &str) -> Option<InvoiceKey> {
-        let _ = invoice;
-        todo!("s4-l4wire: invoice key of a scenario invoice")
+        self.invoices.get(invoice).map(|i| i.key)
     }
 
     /// The tag the real threshold VOPRF operators produced for the registration attempt of the `submit_offer`
     /// entry `offer` (also when the registration was then rejected as a duplicate).
     pub fn tag_of(&self, offer: &str) -> Option<Tag> {
-        let _ = offer;
-        todo!("s4-l4wire: tag from the real operators")
+        self.tags.get(offer).copied()
     }
 
     /// One line `"<METHOD> <path>"` per HTTP request the replay sent to the node, in order. Never a host, a
     /// port or a header.
     pub fn http_requests(&self) -> &[String] {
-        todo!("s4-l4wire: requests sent over real HTTP")
+        &self.http
     }
 
     /// Number of presentations the real `PresentationVerifier` checked and accepted during the replay.
     pub fn presentations_verified(&self) -> u64 {
-        todo!("s4-l4wire: real zkTLS verification count")
+        self.verified
     }
 
     /// One line per operator fault effect, for example `"operator-2: equivocating evaluation discarded"`.
     pub fn operator_events(&self) -> &[String] {
-        todo!("s4-l4wire: operator_fault effects")
+        &self.operator_events
     }
 
     /// Outcome of each `probe` entry, in order.
     pub fn probe_results(&self) -> &[ProbeResult] {
-        todo!("s4-l4wire: probe effects")
+        &self.probes
     }
 
     // ---- metrics -------------------------------------------------------------------------------------
 
-    /// Alerts addressed to the supplier and the factors, read through the reconciliation port.
+    /// Alerts addressed to the supplier and the factors: those the application stores (read through the
+    /// reconciliation port) and those the participants opened from their sealed run outputs.
     fn alerts(&mut self) -> Vec<(String, String)> {
         let mut parties = vec![("supplier".to_string(), self.supplier)];
-        parties.extend(self.factors.iter().map(|(h, id)| (h.clone(), *id)));
-        let mut out = Vec::new();
+        parties.extend(self.factors.iter().map(|(h, p)| (h.clone(), p.id)));
+        let mut out = BTreeSet::new();
         for (recipient, id) in parties {
             self.call("ReconciliationService::alerts");
-            if let Ok(views) = self.app.alerts(id) {
+            if let Ok(views) = self.remote.alerts(id) {
                 out.extend(
                     views
                         .iter()
@@ -938,7 +1372,26 @@ impl Harness {
                 );
             }
         }
-        out.sort();
+        for alert in &self.run_alerts {
+            if alert.kind != "run_completed" {
+                out.insert((alert.recipient.clone(), alert.kind.clone()));
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    /// Invoices (by handle) whose purchases a sealed run output named in an alert of `kind`, for any recipient.
+    fn alerted_invoices(&self, kind: &str) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for alert in self.run_alerts.iter().filter(|a| a.kind == kind) {
+            for offer in self
+                .offers
+                .values()
+                .filter(|o| alert.purchases.contains(&o.purchase.to_hex()))
+            {
+                out.insert(offer.invoice.clone());
+            }
+        }
         out
     }
 
@@ -954,44 +1407,68 @@ impl Harness {
                     }
             })
         };
-        let point = |caught: bool| {
+        let early = |caught: bool| {
             if caught {
                 "before_funding"
             } else {
                 "undetected"
             }
         };
+        let at_reconciliation = |caught: bool| {
+            if caught {
+                "at_reconciliation"
+            } else {
+                "undetected"
+            }
+        };
+        let over_advance = self.alerted_invoices("over_advance_detected");
+        let remittance = self.alerted_invoices("remittance_break_detected");
+        let early_repayment = self.alerted_invoices("early_repayment_flag");
         let mut out = Vec::new();
         for behavior in &self.scenario.behaviors {
-            let (fraud, subject, caught) = match behavior {
+            let (fraud, subject, point) = match behavior {
                 Behavior::Inflate { invoice, .. } => (
                     "F1",
                     invoice,
-                    errored("submit_offer", invoice, Some("financing.amount_mismatch")),
+                    early(errored(
+                        "submit_offer",
+                        invoice,
+                        Some("financing.amount_mismatch"),
+                    )),
                 ),
                 Behavior::Fabricate { handle } => {
-                    ("F1", handle, errored("submit_offer", handle, None))
+                    ("F1", handle, early(errored("submit_offer", handle, None)))
                 }
-                Behavior::DoubleSale { invoice } => (
+                Behavior::DoubleSale { invoice } | Behavior::Renumber { invoice } => (
                     "F2",
                     invoice,
-                    errored("register", invoice, Some("registry.duplicate_registration")),
+                    early(errored(
+                        "register",
+                        invoice,
+                        Some("registry.duplicate_registration"),
+                    )),
                 ),
-                Behavior::Renumber { invoice } => (
-                    "F2",
+                Behavior::Dilute { invoice } => (
+                    "F3",
                     invoice,
-                    errored("register", invoice, Some("registry.duplicate_registration")),
+                    at_reconciliation(over_advance.contains(invoice)),
                 ),
-                Behavior::Dilute { invoice } => ("F3", invoice, false),
-                Behavior::Divert { invoice } | Behavior::RepayFromNewMoney { invoice } => {
-                    ("F4", invoice, false)
-                }
+                Behavior::Divert { invoice } => (
+                    "F4",
+                    invoice,
+                    at_reconciliation(remittance.contains(invoice)),
+                ),
+                Behavior::RepayFromNewMoney { invoice } => (
+                    "F4",
+                    invoice,
+                    at_reconciliation(early_repayment.contains(invoice)),
+                ),
                 Behavior::Enumerate => continue,
             };
             out.push(Detection {
                 fraud,
                 subject: subject.clone(),
-                point: point(caught),
+                point,
             });
         }
         out.sort();
@@ -1095,7 +1572,7 @@ impl Harness {
             .count() as u64
     }
 
-    fn strategy_d(&mut self) -> Result<StrategyReport, HarnessError> {
+    fn strategy_d(&mut self) -> StrategyReport {
         let detections = self.detections();
         let mut frauds = [FraudCounts::default(); 4];
         for d in &detections {
@@ -1106,7 +1583,7 @@ impl Harness {
             }
         }
         let bad = self.money_against_bad();
-        Ok(StrategyReport {
+        StrategyReport {
             name: "D_factorcheck",
             frauds,
             detections,
@@ -1115,7 +1592,7 @@ impl Harness {
             money_before_detection_minor: bad,
             data_exposed: self.exposure(),
             alerts: self.alerts(),
-        })
+        }
     }
 
     fn check_scenario_expect(&mut self, strategy: &StrategyReport) -> Result<(), HarnessError> {
@@ -1134,7 +1611,7 @@ impl Harness {
                 .ok_or_else(|| fail(format!("offer `{offer}` never ran")))?;
             self.call("FinancingService::status");
             let view = self
-                .app
+                .remote
                 .status(purchase, self.supplier)
                 .map_err(|e| fail(format!("status of `{offer}`: {}", e.code())))?;
             let actual = view.state.as_str();
@@ -1163,6 +1640,17 @@ impl Harness {
             }
         }
         Ok(())
+    }
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        if let Some(node) = self.node.take() {
+            node.shutdown();
+        }
+        if let Some(live) = self.live.take() {
+            live.shutdown();
+        }
     }
 }
 

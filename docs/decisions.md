@@ -1070,3 +1070,7 @@ Consequences: FR-ZK-01.
 ### D-s4-l4wire-10: D-55 untouched  (PROVISIONAL)
 Decision: nothing in this lane implements D-55 (reconciliation of purchases that match no usable supplier invoice, tag origin); the replay's sealed inputs list only invoices that have a portal proof.
 Consequences: none.
+
+### D-s4-l4wire-11: crates/harness/src/lib.rs not listed in coverage scope  (PROVISIONAL)
+Decision: lib.rs holds only `mod` and `pub use` lines, no instrumented code, so llvm-cov omits it and scripts/coverage-scope.sh fails any listed file missing from the report. It is removed from docs/coverage-scope.yaml; every file with code stays listed (no exclusion of code).
+Consequences: NFR-15.

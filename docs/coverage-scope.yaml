@@ -218,8 +218,6 @@ files:
     lane: s4-l4facts
   - path: crates/app/src/core.rs
     lane: s4-l4facts
-  - path: crates/harness/src/lib.rs
-    lane: s4-l4wire
   - path: crates/harness/src/world.rs
     lane: s4-l4wire
   - path: crates/harness/src/reconcile.rs

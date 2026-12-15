@@ -199,11 +199,12 @@ fn fr_src_01_evidence_of_an_unknown_id_is_not_found() {
 fn fr_fin_02_verify_marks_the_record_verified_and_raises_evidence_verified() {
     let w = World::new();
     let ids = w.ingest_invoice(1);
+    let at_ingest = w.verifier.calls();
     let view = w.app.verify(ids[0], w.f1.id).expect("verify");
     assert_eq!(view.state, EvidenceState::Verified);
     assert_eq!(
         w.verifier.calls(),
-        1,
+        at_ingest + 1,
         "the stored proof went through the EvidenceVerifier port"
     );
     let verified: Vec<_> = w

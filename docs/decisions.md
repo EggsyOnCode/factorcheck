@@ -730,3 +730,21 @@ Decision: on tick a run moves Scheduled to Collecting after the period end, comp
 
 ### D-s4-l4a-10: Metric scope and SHA-256 gap  (PROVISIONAL)
 Decision: L4a emits 15 metrics; `OperatorEvaluations`, `OperatorRateLimited` (operator lane) and `HttpRequests` (http lane) are not emitted by the app. Deterministic ids (D-49.2) need SHA-256 but sha2 is not on the app allowlist: the implementer needs a private SHA-256 in the app or an approved allowlist or domain change. The domain `Participant::register` is still `todo!("L2a")` and must be implemented. Local toolchain note: installed stable is 1.90 against MSRV 1.95, so cargo needs `--ignore-rust-version`.
+
+### D-s4-l4a-11: Event restamping; domain `Participant::register`; invoice-open timing  (PROVISIONAL)
+Decision: aggregates load with version 0, so domain events of one aggregate would share ids. `App::emit` rebuilds each event with sequence = stored events of that aggregate + index in the batch. `Participant::register` was a `todo!("L2a")` that the app cannot run without; the implementer filled it minimally (operator iff an anchor address is given, else `AnchorAddressRoleMismatch`; version 0), a one-file edit outside the lane paths that L2a should confirm. `Invoice::open` takes the first evidence with captured_at one millisecond earlier, and facts of one batch with equal capture time are applied one millisecond apart, because `apply_customer_fact` ignores equal grade with equal time and the first facts would otherwise be dropped.
+
+### D-s4-l4a-12: In-memory worklists, no listing ports  (PROVISIONAL)
+Decision: the frozen ports list no programs, runs, evidence or purchase-to-program mapping. The app remembers what it created (programs, runs, evidence ids, purchase programs, sealed-input submitters) in private state and `tick` walks that. After a restart the worklist is empty until a listing port is added; a follow-up port change (post-freeze) is needed for a production deployment.
+
+### D-s4-l4a-13: Ingest idempotency and delivery  (PROVISIONAL)
+Decision: ingest is a batch re-pull. Its request hash covers actor, program and record count only (raw proofs of a re-pull differ in capture time), a same-key repeat returns the stored ids, is not counted in `IdempotentReplays`, and does not dispatch the outbox itself; every other use case dispatches pending outbox entries after commit and also after a failed attempt, and `tick` does too.
+
+### D-s4-l4a-14: Private SHA-256, hand-rolled reply codec, no ed25519 in the app  (PROVISIONAL)
+Decision: D-49.2 ids need SHA-256 but `sha2` is not on the app allowlist, so `hashing.rs` holds a private FIPS 180-4 SHA-256 (test vectors are exercised through the derived ids). The idempotency record stores a small hand-rolled encoding of the outcome (`codec.rs`) and the request hash is SHA-256 of the use-case name and the `Debug` form of the command. Leaf signatures come from the trusted `Signer` port and are not re-verified with ed25519 in the app, because the allowlist cannot be widened and `AppDeps` has no verifier port; the tests verify them independently.
+
+### D-s4-l4a-15: Missing invoice, rejected advance, intents, anchors  (PROVISIONAL)
+Decision: an offer naming an unknown invoice is `app.not_found`; `AdvanceExceedsRate` stores nothing (D-06 stores rejections for reject-reason errors only); `open_intent` records no quota (no port); `AnchorPublished` events are built by the app from `TagLog::latest_anchor` and the published anchor because `record_anchor` cannot be used after a replay; `ReconciliationRunDuration` observes the clock delta around the enclave call.
+
+### D-s4-l4a-16: Exhausted-conflict register leaves its leaf  (PROVISIONAL, TEST QUESTION)
+Decision: D-s4-l4a (conflict retry) says a conflict after a leaf append must not write a second leaf, which presumes the leaf is appended before the commit. The tag log is not part of the unit of work, so after four conflicting attempts the first leaf stays. `nfr_06_exhausted_conflicts_on_register_leave_no_leaf_and_the_command_can_be_retried` expects no leaf, which only a commit-then-append order could give; reported as a test question.

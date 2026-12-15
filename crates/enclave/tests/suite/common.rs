@@ -292,27 +292,28 @@ impl EvidenceVerification for TestVerifier {
             "C" => EvidenceGrade::C,
             _ => return Err(ReconciliationError::InvalidInput),
         };
-        let bad = |_| ReconciliationError::InvalidInput;
-        let customer_n: u8 = customer_n.parse().map_err(bad)?;
-        let invoice_n: u8 = invoice_n.parse().map_err(bad)?;
-        let approved = Money::usd(approved.parse().map_err(bad)?).map_err(bad)?;
+        let customer_n: u8 = customer_n.parse().map_err(bad_input)?;
+        let invoice_n: u8 = invoice_n.parse().map_err(bad_input)?;
+        let approved = Money::usd(approved.parse().map_err(bad_input)?).map_err(bad_input)?;
         let status = match paid_day {
             None => VerifiedStatus {
                 status: InvoiceStatus::Approved,
-                paid: Some(Money::usd(0).map_err(bad)?),
+                paid: Some(Money::usd(0).map_err(bad_input)?),
                 paid_date: None,
             },
             Some(day) => VerifiedStatus {
                 status: InvoiceStatus::Paid,
                 paid: Some(approved),
-                paid_date: Some(Date::from_ymd(2026, 3, day.parse().map_err(bad)?).map_err(bad)?),
+                paid_date: Some(
+                    Date::from_ymd(2026, 3, day.parse().map_err(bad_input)?).map_err(bad_input)?,
+                ),
             },
         };
         Ok(VerifiedEvidence {
             grade,
             captured_at: item.captured_at,
             customer: CustomerId::new(CustomerKind::Ein, &format!("{customer_n:09}"))
-                .map_err(bad)?,
+                .map_err(bad_input)?,
             invoice_key: ikey(invoice_n),
             paid_status_reported: true,
             approved: Some(approved),
@@ -720,4 +721,8 @@ pub fn expected_outputs(w: &World, s: &Scenario, simulated: bool) -> Vec<RunOutp
         simulated,
     )
     .expect("evaluate")
+}
+
+fn bad_input<E>(_: E) -> ReconciliationError {
+    ReconciliationError::InvalidInput
 }

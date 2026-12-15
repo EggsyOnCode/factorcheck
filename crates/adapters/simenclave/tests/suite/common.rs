@@ -246,15 +246,6 @@ pub fn proof(grade: u8, customer_n: u8, invoice_n: u8, approved: i128) -> Vec<u8
     format!("{}:{customer_n}:{invoice_n}:{approved}", grade as char).into_bytes()
 }
 
-/// `proof(..)` of a Paid invoice: paid in full on 2026-03-`day`.
-pub fn proof_paid(grade: u8, customer_n: u8, invoice_n: u8, approved: i128, day: u8) -> Vec<u8> {
-    format!(
-        "{}:{customer_n}:{invoice_n}:{approved}:paid:{day}",
-        grade as char
-    )
-    .into_bytes()
-}
-
 /// Verifies `proof(..)` bytes and fails every other proof; records the proofs it was asked about.
 #[derive(Clone, Default)]
 pub struct TestVerifier {
@@ -285,27 +276,28 @@ impl EvidenceVerification for TestVerifier {
             "C" => EvidenceGrade::C,
             _ => return Err(ReconciliationError::InvalidInput),
         };
-        let bad = |_| ReconciliationError::InvalidInput;
-        let customer_n: u8 = customer_n.parse().map_err(bad)?;
-        let invoice_n: u8 = invoice_n.parse().map_err(bad)?;
-        let approved = Money::usd(approved.parse().map_err(bad)?).map_err(bad)?;
+        let customer_n: u8 = customer_n.parse().map_err(bad_input)?;
+        let invoice_n: u8 = invoice_n.parse().map_err(bad_input)?;
+        let approved = Money::usd(approved.parse().map_err(bad_input)?).map_err(bad_input)?;
         let status = match paid_day {
             None => VerifiedStatus {
                 status: InvoiceStatus::Approved,
-                paid: Some(Money::usd(0).map_err(bad)?),
+                paid: Some(Money::usd(0).map_err(bad_input)?),
                 paid_date: None,
             },
             Some(day) => VerifiedStatus {
                 status: InvoiceStatus::Paid,
                 paid: Some(approved),
-                paid_date: Some(Date::from_ymd(2026, 3, day.parse().map_err(bad)?).map_err(bad)?),
+                paid_date: Some(
+                    Date::from_ymd(2026, 3, day.parse().map_err(bad_input)?).map_err(bad_input)?,
+                ),
             },
         };
         Ok(VerifiedEvidence {
             grade,
             captured_at: item.captured_at,
             customer: CustomerId::new(CustomerKind::Ein, &format!("{customer_n:09}"))
-                .map_err(bad)?,
+                .map_err(bad_input)?,
             invoice_key: ikey(invoice_n),
             paid_status_reported: true,
             approved: Some(approved),
@@ -620,4 +612,8 @@ pub fn engine_with(simulated: bool, rng_seed: u64, rig: ProxyRig) -> TestEngine 
 
 pub fn expiry() -> Instant {
     Instant::from_millis(T0 + 5 * 60_000)
+}
+
+fn bad_input<E>(_: E) -> ReconciliationError {
+    ReconciliationError::InvalidInput
 }

@@ -518,7 +518,10 @@ fn fr_rec_03_honest_inputs_are_unchanged_by_the_proven_facts_seam() {
     // gives the same bytes.
     let d = date(2026, 3, 2);
     let entry = claim(Some(1000), InvoiceStatus::Paid, 1000, Some(d));
-    let s = supplier(vec![section(1, 0, 0, vec![entry.clone()])]);
+    // The mirrored entry carries a proof `A`, which common::honest mirrors; the explicit one carries `P`.
+    let mut mirrored_entry = entry.clone();
+    mirrored_entry.evidence = vec![evidence(b"A", true)];
+    let s = supplier(vec![section(1, 0, 0, vec![mirrored_entry])]);
     let factors = book_with_receipt(1000, 3, 500);
     let mirrored = run_ok(1, &s, &factors);
     let explicit = eval_one(entry, &paid_proof(1000, 2), &factors);

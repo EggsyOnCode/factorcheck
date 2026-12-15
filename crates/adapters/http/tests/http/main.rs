@@ -5,5 +5,6 @@ mod common;
 mod fr_api_01_errors;
 mod fr_api_01_props;
 mod fr_api_01_routes;
+mod fr_api_01_server;
 mod fr_api_03_idempotency;
 mod nfr_09_auth;

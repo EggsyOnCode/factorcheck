@@ -17,4 +17,11 @@ factorcheck-domain = { path = "../../crates/domain" }
 factorcheck-ports = { path = "../../crates/ports" }
 
 [dev-dependencies]
+factorcheck-node = { path = "../../crates/node" }
+factorcheck-mock-portal = { path = "../../services/mock-portal" }
+factorcheck-domain = { path = "../../crates/domain" }
+factorcheck-app = { path = "../../crates/app" }
+ed25519-dalek = "2"
+sha2 = "0.10"
+serde = "1"
 serde_json = "1"

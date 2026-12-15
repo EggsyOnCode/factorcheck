@@ -18,6 +18,7 @@ mod auth;
 mod dispatch;
 mod errors;
 mod routes;
+mod server;
 
 use auth::{authenticate, hex, KeySource};
 use dispatch::{Call, Fail, Outcome, Params, RegisterParticipantBody};
@@ -25,6 +26,7 @@ use errors::{error_response, json_response};
 use routes::{resolve, Resolution, RouteDef, RouteId};
 
 pub use errors::status_for_code;
+pub use server::{Server, MAX_BODY_BYTES};
 
 /// One HTTP request as the transport hands it over.
 #[derive(Debug, Clone, PartialEq, Eq)]

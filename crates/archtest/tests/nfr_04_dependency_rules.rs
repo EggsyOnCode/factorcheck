@@ -22,8 +22,8 @@
 //!                                     restricted by the allowlist; rule 3 still bans adapters of any kind.)
 //!   enclave (Rule::EnclaveIsolation): workspace {domain, voprf-threshold}, sha2, serde, thiserror, ed25519-dalek,
 //!                                     tlsn-core, curve25519-dalek, zeroize, rand_core, getrandom,
-//!                                     aws-nitro-enclaves-nsm-api. NOTE: the vsock transport is absent from
-//!                                     the D-44 list and therefore rejected until a decision adds it.
+//!                                     aws-nitro-enclaves-nsm-api, and the vsock transport crates `vsock` and
+//!                                     `tokio-vsock` (SRS 6.3 rule 4). tokio reached through tokio-vsock is fine.
 //!   voprf-threshold (Rule::ThresholdMinimal): curve25519-dalek, sha2, voprf, subtle, zeroize, thiserror.
 //! Adapters, services and bin (Rule::CryptoAllowlist): a curated registry of KNOWN crypto crates; a direct
 //! dependency that is in the registry must be approved: tlsn and tlsn-*, voprf, curve25519-dalek, sha2,

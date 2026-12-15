@@ -143,10 +143,34 @@ fn nfr_04_enclave_accepts_its_full_allowlist_including_tlsn_core_and_ed25519_dal
             n("rand_core"),
             n("getrandom"),
             n("aws-nitro-enclaves-nsm-api"),
+            n("vsock"),
+            n("tokio-vsock"),
         ])
         .graph(),
     );
     assert!(none_of(&v, Rule::EnclaveIsolation), "{v:?}");
+}
+
+// SRS 6.3 rule 4 explicitly allows the vsock transport; tokio-vsock pulls tokio, which is therefore
+// acceptable when reached through it (but tokio as a direct enclave dependency is still unlisted).
+#[test]
+fn nfr_04_enclave_may_use_the_vsock_transport_and_tokio_reached_through_it() {
+    let ws = enclave(vec![n("factorcheck-domain"), n("vsock"), n("tokio-vsock")])
+        .ext("tokio-vsock", vec![n("tokio"), n("vsock"), n("libc")])
+        .ext("tokio", vec![n("mio"), n("bytes")]);
+    let v = check_all(&ws.graph());
+    assert!(v.is_empty(), "{v:?}");
+}
+
+#[test]
+fn nfr_04_enclave_networking_crates_are_rejected_even_when_reached_through_tokio_vsock() {
+    for bad in ["hyper", "reqwest", "ureq", "rustls"] {
+        let ws = enclave(vec![n("factorcheck-domain"), n("tokio-vsock")])
+            .ext("tokio-vsock", vec![n("tokio"), n("sneaky")])
+            .ext("sneaky", vec![n(bad)]);
+        let v = check_all(&ws.graph());
+        assert!(has(&v, Rule::EnclaveIsolation, bad), "{bad}: {v:?}");
+    }
 }
 
 #[test]
@@ -172,6 +196,7 @@ fn nfr_04_enclave_rejects_reqwest_hyper_and_an_adapter_crate() {
 #[test]
 fn nfr_04_enclave_rejects_every_unlisted_direct_dependency() {
     // hmac and k256 are approved for adapters but NOT for the enclave; the rest are unknown or runtimes
+    // (the vsock transport, SRS 6.3 rule 4, is allowed and therefore not listed here)
     for bad in [
         "hmac",
         "k256",
@@ -180,7 +205,6 @@ fn nfr_04_enclave_rejects_every_unlisted_direct_dependency() {
         "serde_json",
         "tokio",
         "rand",
-        "tokio-vsock",
         "brand-new-crate",
     ] {
         let v = check_all(

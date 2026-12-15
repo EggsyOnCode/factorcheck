@@ -4,3 +4,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+
+[dev-dependencies]
+factorcheck-domain = { path = "../../crates/domain" }
+factorcheck-ports = { path = "../../crates/ports" }
+factorcheck-src-cxml = { path = "../../crates/adapters/src-cxml" }
+proptest = "1"

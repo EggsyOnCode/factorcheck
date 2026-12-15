@@ -2,11 +2,33 @@
 //! FR-REG-08, D-04, D-07, D-30). Defined in `shared` because contexts may not import each other.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{
     DomainError, Ed25519Signature, KeyEpoch, LeafIndex, LeafType, MerkleRoot, NodeHash, Tag,
-    TreeSize,
+    TreeSize, LEAF_SIGNATURE_DOMAIN, MERKLE_LEAF_PREFIX,
 };
+
+/// Length of the canonical leaf wire form (D-37).
+const LEAF_WIRE_LEN: usize = 109;
+/// Length of the signed prefix of the wire form: tag, epoch, type, ref index.
+const LEAF_SIGNED_LEN: usize = 45;
+
+fn type_byte(leaf_type: LeafType) -> u8 {
+    match leaf_type {
+        LeafType::Register => 0x01,
+        LeafType::Release => 0x02,
+    }
+}
+
+fn unsigned_fields(tag: &Tag, leaf_type: LeafType, ref_index: LeafIndex) -> Vec<u8> {
+    let mut out = Vec::with_capacity(LEAF_SIGNED_LEN);
+    out.extend_from_slice(tag.value());
+    out.extend_from_slice(&tag.epoch().get().to_be_bytes());
+    out.push(type_byte(leaf_type));
+    out.extend_from_slice(&ref_index.get().to_be_bytes());
+    out
+}
 
 /// One leaf of the public tag log (FR-REG-07). Contains only tag, key epoch (inside the tag), leaf type,
 /// the referenced leaf index for releases and the registering factor's signature; never amounts, dates or
@@ -21,13 +43,23 @@ pub struct Leaf {
 
 impl Leaf {
     /// A register leaf; `ref_index` is 0 (D-07).
-    pub fn register(_tag: Tag, _signature: Ed25519Signature) -> Leaf {
-        todo!("L2b: FR-REG-07")
+    pub fn register(tag: Tag, signature: Ed25519Signature) -> Leaf {
+        Leaf {
+            tag,
+            leaf_type: LeafType::Register,
+            ref_index: LeafIndex::new(0),
+            signature,
+        }
     }
 
     /// A release leaf referencing the register leaf at `ref_index` (FR-REG-07).
-    pub fn release(_tag: Tag, _ref_index: LeafIndex, _signature: Ed25519Signature) -> Leaf {
-        todo!("L2b: FR-REG-07")
+    pub fn release(tag: Tag, ref_index: LeafIndex, signature: Ed25519Signature) -> Leaf {
+        Leaf {
+            tag,
+            leaf_type: LeafType::Release,
+            ref_index,
+            signature,
+        }
     }
 
     /// The tag.
@@ -52,31 +84,57 @@ impl Leaf {
 
     /// Canonical binary wire form (`docs/wire/leaf.md`, D-37 byte layout).
     pub fn to_wire_bytes(&self) -> Vec<u8> {
-        todo!("L2b: FR-REG-07 (D-37)")
+        let mut out = unsigned_fields(&self.tag, self.leaf_type, self.ref_index);
+        out.extend_from_slice(self.signature.as_bytes());
+        out
     }
 
     /// Parses the canonical binary wire form.
-    pub fn from_wire_bytes(_bytes: &[u8]) -> Result<Leaf, DomainError> {
-        todo!("L2b: FR-REG-07 (D-37)")
+    pub fn from_wire_bytes(bytes: &[u8]) -> Result<Leaf, DomainError> {
+        if bytes.len() != LEAF_WIRE_LEN {
+            return Err(DomainError::InvalidLength);
+        }
+        let leaf_type = match bytes[36] {
+            0x01 => LeafType::Register,
+            0x02 => LeafType::Release,
+            _ => return Err(DomainError::InvalidValue),
+        };
+        let mut value = [0u8; 32];
+        value.copy_from_slice(&bytes[..32]);
+        let mut epoch = [0u8; 4];
+        epoch.copy_from_slice(&bytes[32..36]);
+        let mut index = [0u8; 8];
+        index.copy_from_slice(&bytes[37..45]);
+        Ok(Leaf {
+            tag: Tag::new(value, KeyEpoch::new(u32::from_be_bytes(epoch))),
+            leaf_type,
+            ref_index: LeafIndex::new(u64::from_be_bytes(index)),
+            signature: Ed25519Signature::try_from_slice(&bytes[45..])?,
+        })
     }
 
     /// The message a factor signs for a leaf that does not exist yet: `LEAF_SIGNATURE_DOMAIN` followed by
     /// `tag || epoch || type || ref_index` (D-07, D-31, D-37). The `Signer` port signs exactly these bytes
     /// (D-42); a release leaf cannot be pre-signed because `ref_index` is the leaf index of the
     /// registration, unknown until it is appended.
-    pub fn signing_message(_tag: &Tag, _leaf_type: LeafType, _ref_index: LeafIndex) -> Vec<u8> {
-        todo!("L2b: FR-REG-07 (D-07, D-31, D-37)")
+    pub fn signing_message(tag: &Tag, leaf_type: LeafType, ref_index: LeafIndex) -> Vec<u8> {
+        let mut out = LEAF_SIGNATURE_DOMAIN.as_bytes().to_vec();
+        out.extend_from_slice(&unsigned_fields(tag, leaf_type, ref_index));
+        out
     }
 
     /// The bytes the factor signed for this leaf: [`Leaf::signing_message`] of its own fields
     /// (D-07, D-31).
     pub fn signing_bytes(&self) -> Vec<u8> {
-        todo!("L2b: FR-REG-07 (D-07, D-31)")
+        Leaf::signing_message(&self.tag, self.leaf_type, self.ref_index)
     }
 
     /// RFC 9162 leaf hash `SHA-256(0x00 || wire form)` (D-07, FR-REG-08).
     pub fn leaf_hash(&self) -> NodeHash {
-        todo!("L2b: FR-REG-08 (D-07)")
+        let mut hasher = Sha256::new();
+        hasher.update([MERKLE_LEAF_PREFIX]);
+        hasher.update(self.to_wire_bytes());
+        NodeHash::from_bytes(hasher.finalize().into())
     }
 }
 

@@ -12,7 +12,7 @@ pub const LEAF_SIGNATURE_DOMAIN: &str = "factorcheck/leaf/v1";
 /// Registration-intent signature prefix (FR-REG-05, D-07).
 pub const INTENT_SIGNATURE_DOMAIN: &str = "factorcheck/intent/v1";
 
-/// HTTP request signature prefix (NFR-09, D-12; docs/wire/http-routes.md).
+/// HTTP request signature prefix (NFR-09, D-12; docs/api.md).
 pub const REQUEST_SIGNATURE_DOMAIN: &str = "factorcheck/request/v1";
 
 /// Prefix of the enclave signature over a result digest (FR-REC-06, FR-REC-10, D-10, D-28).

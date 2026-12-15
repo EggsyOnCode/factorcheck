@@ -76,7 +76,7 @@ macro_rules! fixed_bytes {
                 todo!("L1a: SRS 3.3 value objects")
             }
 
-            /// Lowercase hex, twice the byte length (wire form, docs/wire/http-routes.md).
+            /// Lowercase hex, twice the byte length (wire form, docs/wire/encoding.md).
             pub fn to_hex(&self) -> String {
                 todo!("L1a: SRS 3.3 value objects")
             }

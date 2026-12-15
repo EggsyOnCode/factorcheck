@@ -286,8 +286,9 @@ pub struct EvidenceRef {
 impl EvidenceRef {
     /// True when `now - captured_at <= limit` (D-03: staleness is a pure function of `captured_at`,
     /// `now` and the freshness limit; I2).
-    pub fn is_fresh(&self, _now: Instant, _limit: FreshnessLimit) -> bool {
-        todo!("L1b: I2 (D-03)")
+    pub fn is_fresh(&self, now: Instant, limit: FreshnessLimit) -> bool {
+        let age = i128::from(now.millis()) - i128::from(self.captured_at.millis());
+        age <= i128::from(limit.secs()) * 1000
     }
 }
 

@@ -4,10 +4,10 @@
 //! lane L1b implements the `Invoice` aggregate. They may move items into submodules of this module
 //! (`normalization`, `key`) and re-export them here at the same paths.
 
-use crate::events::Event;
+use crate::events::{AggregateId, CustomerFactRecorded, Event, EventPayload};
 use crate::shared::{
-    CustomerId, CustomerInvoiceRef, Date, DomainError, EvidenceRef, Instant, InvoiceKey,
-    InvoiceSnapshot, Money, MoneyError, PoNumber, ProgramId,
+    CustomerId, CustomerInvoiceRef, Date, DomainError, EvidenceGrade, EvidenceId, EvidenceRef,
+    Instant, InvoiceKey, InvoiceSnapshot, InvoiceStatus, Money, MoneyError, PoNumber, ProgramId,
 };
 use crate::shared::{INVOICE_KEY_DOMAIN, KEY_FIELD_SEPARATOR, MAX_REFERENCE_BYTES};
 use serde::{Deserialize, Serialize};
@@ -348,18 +348,42 @@ pub struct Invoice {
     key: InvoiceKey,
     customer: CustomerId,
     version: u64,
+    status: InvoiceStatus,
+    approved: Option<Money>,
+    paid: Money,
+    paid_date: Option<Date>,
+    credited: Money,
+    grade: EvidenceGrade,
+    captured_at: Instant,
+    evidence: Vec<EvidenceId>,
 }
 
 impl Invoice {
     /// Opens an invoice from its first fact's evidence. Fails with `EvidenceGradeTooLow` below grade B (I1).
     /// `version` starts at 0.
     pub fn open(
-        _program_id: ProgramId,
-        _key: InvoiceKey,
-        _customer: CustomerId,
-        _first_evidence: &EvidenceRef,
+        program_id: ProgramId,
+        key: InvoiceKey,
+        customer: CustomerId,
+        first_evidence: &EvidenceRef,
     ) -> Result<Invoice, ReceivablesError> {
-        todo!("L1b: FR-INV-01, I1")
+        if first_evidence.grade < EvidenceGrade::B {
+            return Err(ReceivablesError::EvidenceGradeTooLow);
+        }
+        Ok(Invoice {
+            program_id,
+            key,
+            customer,
+            version: 0,
+            status: InvoiceStatus::Unknown,
+            approved: None,
+            paid: Money::usd(0)?,
+            paid_date: None,
+            credited: Money::usd(0)?,
+            grade: first_evidence.grade,
+            captured_at: first_evidence.captured_at,
+            evidence: vec![first_evidence.id],
+        })
     }
 
     /// Program the invoice belongs to.
@@ -388,21 +412,105 @@ impl Invoice {
     /// (FR-INV-06). Returns `CustomerFactRecorded` when applied.
     pub fn apply_customer_fact(
         &mut self,
-        _fact: CustomerFact,
-        _evidence: &EvidenceRef,
-        _now: Instant,
+        fact: CustomerFact,
+        evidence: &EvidenceRef,
+        now: Instant,
     ) -> Result<Vec<Event>, ReceivablesError> {
-        todo!("L1b: FR-INV-05, FR-INV-06 (D-02)")
+        let applies = evidence.grade > self.grade
+            || (evidence.grade == self.grade && evidence.captured_at > self.captured_at);
+        if !applies {
+            return Ok(Vec::new());
+        }
+        if self.status == InvoiceStatus::Rejected {
+            return Err(ReceivablesError::InvoiceRejected);
+        }
+        if let CustomerFact::Status { status, .. } = &fact {
+            if let (Some(new), Some(cur)) = (status.rank(), self.status.rank()) {
+                if new < cur {
+                    return Err(ReceivablesError::StatusRegression);
+                }
+            }
+        }
+        let new_credited = match &fact {
+            CustomerFact::Credit { amount, .. } => Some(self.credited.checked_add(amount)?),
+            _ => None,
+        };
+        match fact {
+            CustomerFact::Amounts {
+                original: _,
+                approved,
+            } => {
+                if approved.is_some() {
+                    self.approved = approved;
+                }
+            }
+            CustomerFact::Dates { .. } => {}
+            CustomerFact::Status {
+                status,
+                paid,
+                paid_date,
+            } => {
+                self.status = status;
+                if let Some(paid) = paid {
+                    self.paid = paid;
+                }
+                if paid_date.is_some() {
+                    self.paid_date = paid_date;
+                }
+            }
+            CustomerFact::Credit { .. } => {}
+        }
+        if let Some(credited) = new_credited {
+            self.credited = credited;
+        }
+        if !self.evidence.contains(&evidence.id) {
+            self.evidence.push(evidence.id);
+        }
+        self.grade = self.grade.max(evidence.grade);
+        self.captured_at = self.captured_at.max(evidence.captured_at);
+        Ok(vec![Event::new(
+            AggregateId::Invoice {
+                program: self.program_id,
+                key: self.key,
+            },
+            self.version,
+            now,
+            EventPayload::CustomerFactRecorded(CustomerFactRecorded {
+                program_id: self.program_id,
+                invoice_key: self.key,
+                evidence_id: evidence.id,
+                grade: evidence.grade,
+                status: self.status,
+            }),
+        )])
     }
 
     /// `ApprovedUnpaid(at)`: approved - paid - credits, never negative (SRS 3.2).
     pub fn approved_unpaid(&self, _at: Instant) -> Result<Money, ReceivablesError> {
-        todo!("L1b: SRS 3.2 ApprovedUnpaid")
+        match &self.approved {
+            None => Ok(Money::usd(0)?),
+            Some(approved) => {
+                let settled = self.paid.checked_add(&self.credited)?;
+                Ok(approved.saturating_sub(&settled)?)
+            }
+        }
     }
 
     /// Read-only view for Financing and Reconciliation.
     pub fn snapshot(&self) -> InvoiceSnapshot {
-        todo!("L1b: FR-INV-01")
+        InvoiceSnapshot {
+            program_id: self.program_id,
+            invoice_key: self.key,
+            customer: self.customer,
+            status: self.status,
+            approved: self.approved,
+            paid: self.paid,
+            paid_date: self.paid_date,
+            credited: self.credited,
+            grade: self.grade,
+            captured_at: self.captured_at,
+            evidence: self.evidence.clone(),
+        }
     }
 }
 

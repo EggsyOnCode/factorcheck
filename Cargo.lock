@@ -366,7 +366,6 @@ dependencies = [
  "ff",
  "generic-array",
  "group",
- "hkdf",
  "pem-rfc7468",
  "pkcs8",
  "rand_core 0.6.4",
@@ -479,11 +478,15 @@ version = "0.0.0"
 name = "factorcheck-enclave-host"
 version = "0.0.0"
 dependencies = [
+ "ciborium",
+ "ed25519-dalek",
  "factorcheck-domain",
  "factorcheck-ports",
  "factorcheck-testkit",
+ "p384",
  "proptest",
  "serde_json",
+ "x509-cert",
 ]
 
 [[package]]
@@ -767,15 +770,6 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
-
-[[package]]
-name = "hkdf"
-version = "0.12.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b5f8eb2ad728638ea2c7d47a21db23b7b58a72ed6a38256b8a1849f15fbbdf7"
-dependencies = [
- "hmac",
-]
 
 [[package]]
 name = "hmac"

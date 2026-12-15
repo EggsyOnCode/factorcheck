@@ -76,3 +76,5 @@ files:
     lane: s3-l3c
   - path: crates/adapters/simenclave/src/lib.rs
     lane: s3-l3c
+  - path: crates/enclave/src/hpke_suite.rs
+    lane: s3-l3chpke

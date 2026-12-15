@@ -13,6 +13,8 @@ rand_core = "0.6"
 thiserror = "2"
 serde = "1"
 sha2 = "0.10"
+# D-41 CONFIRMED: 0.12 is the newest release on rand_core 0.6, which the engine already uses.
+hpke = { version = "=0.12.0", default-features = false, features = ["alloc", "x25519"] }
 
 [dev-dependencies]
 curve25519-dalek = { version = "4", default-features = false, features = ["alloc", "zeroize"] }

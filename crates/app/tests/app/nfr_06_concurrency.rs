@@ -136,22 +136,30 @@ fn nfr_06_a_conflict_after_a_duplicate_rejection_still_returns_that_rejection_on
 }
 
 #[test]
-fn nfr_06_exhausted_conflicts_on_register_leave_no_leaf_and_the_command_can_be_retried() {
+fn nfr_06_exhausted_conflicts_on_register_keep_the_one_leaf_and_a_retry_reuses_it() {
     let w = World::new();
     let id = w.offered(1, &w.f1);
     w.uow.inject_conflicts(4);
     let failed = w.register(&w.f1, id, tag(1), "r1");
     assert_eq!(failed, Err(AppError::Conflict));
-    assert_eq!(w.tree_size(), 0, "a failed command writes no leaf");
+    assert_eq!(
+        w.tree_size(),
+        1,
+        "the leaf is appended before the commit (D-49.3) and the log is outside the unit of work"
+    );
     assert!(
         w.idempotency(&w.f1.id, "r1").is_none(),
         "a failed command stores no idempotency record"
     );
     let receipt = w
         .register(&w.f1, id, tag(1), "r1")
-        .expect("the same command succeeds afterwards");
+        .expect("the same command succeeds afterwards, not as a self-duplicate");
     assert_eq!(receipt.leaf_index(), LeafIndex::new(0));
-    assert_eq!(w.tree_size(), 1);
+    assert_eq!(
+        w.tree_size(),
+        1,
+        "the retry reuses the leaf, no second one (NFR-07)"
+    );
 }
 
 #[test]

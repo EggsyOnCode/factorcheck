@@ -95,18 +95,25 @@ macro_rules! fixed_bytes {
             }
 
             /// Builds from a slice; fails with `DomainError::InvalidLength` on a wrong length.
-            pub fn try_from_slice(_bytes: &[u8]) -> Result<Self, $crate::shared::DomainError> {
-                todo!("L1a: SRS 3.3 value objects")
+            pub fn try_from_slice(bytes: &[u8]) -> Result<Self, $crate::shared::DomainError> {
+                let array: [u8; $len] = bytes
+                    .try_into()
+                    .map_err(|_| $crate::shared::DomainError::InvalidLength)?;
+                Ok(Self(array))
             }
 
             /// Lowercase hex, twice the byte length (wire form, docs/wire/encoding.md).
             pub fn to_hex(&self) -> String {
-                todo!("L1a: SRS 3.3 value objects")
+                $crate::shared::encode_hex(&self.0)
             }
 
             /// Parses lowercase or uppercase hex of exactly the right length.
-            pub fn from_hex(_text: &str) -> Result<Self, $crate::shared::DomainError> {
-                todo!("L1a: SRS 3.3 value objects")
+            pub fn from_hex(text: &str) -> Result<Self, $crate::shared::DomainError> {
+                if text.len() != $len * 2 {
+                    return Err($crate::shared::DomainError::InvalidLength);
+                }
+                let bytes = $crate::shared::decode_hex(text)?;
+                Self::try_from_slice(&bytes)
             }
         }
 

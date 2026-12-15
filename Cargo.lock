@@ -319,6 +319,8 @@ name = "factorcheck-normalization-yaml"
 version = "0.0.0"
 dependencies = [
  "factorcheck-domain",
+ "serde",
+ "serde-saphyr",
 ]
 
 [[package]]

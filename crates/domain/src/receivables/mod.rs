@@ -9,7 +9,9 @@ use crate::shared::{
     CustomerId, CustomerInvoiceRef, Date, DomainError, EvidenceRef, Instant, InvoiceKey,
     InvoiceSnapshot, Money, MoneyError, PoNumber, ProgramId,
 };
+use crate::shared::{INVOICE_KEY_DOMAIN, KEY_FIELD_SEPARATOR, MAX_REFERENCE_BYTES};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 /// Receivables errors (FR-INV-02, FR-INV-05, FR-INV-06, I1).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -130,8 +132,12 @@ pub struct CompiledPattern {
 impl CompiledPattern {
     /// Compiles `pattern` in the Rust `regex` dialect; a pattern that does not compile is
     /// `ReceivablesError::InvalidProfile` (FR-INV-02 "fail at load").
-    pub fn compile(_pattern: &str) -> Result<CompiledPattern, ReceivablesError> {
-        todo!("L1a: FR-INV-02 (D-40)")
+    pub fn compile(pattern: &str) -> Result<CompiledPattern, ReceivablesError> {
+        let compiled = regex::Regex::new(pattern).map_err(|_| ReceivablesError::InvalidProfile)?;
+        Ok(CompiledPattern {
+            source: pattern.to_string(),
+            compiled,
+        })
     }
 
     /// The source pattern text.
@@ -181,11 +187,68 @@ impl NormalizationProfile {
     /// Validates the transform list (argument counts, regex compiles). Unknown ops cannot be expressed in
     /// `TransformOp`, so loaders map an unknown op to `ReceivablesError::UnknownTransform` (FR-INV-02).
     pub fn new(
-        _customer: CustomerId,
-        _version: ProfileVersion,
-        _transforms: Vec<Transform>,
+        customer: CustomerId,
+        version: ProfileVersion,
+        transforms: Vec<Transform>,
     ) -> Result<NormalizationProfile, ReceivablesError> {
-        todo!("L1a: FR-INV-02 (D-02)")
+        let mut patterns = Vec::new();
+        for transform in &transforms {
+            match transform.op {
+                TransformOp::RegexReplace => match transform.args.as_slice() {
+                    [pattern, _replacement] => patterns.push(CompiledPattern::compile(pattern)?),
+                    _ => return Err(ReceivablesError::InvalidProfile),
+                },
+                _ if !transform.args.is_empty() => return Err(ReceivablesError::InvalidProfile),
+                _ => {}
+            }
+        }
+        Ok(NormalizationProfile {
+            customer,
+            version,
+            transforms,
+            patterns,
+        })
+    }
+
+    /// Applies the transforms in order to `raw` and checks the result (FR-INV-02, D-48).
+    fn normalize(&self, raw: &str) -> Result<NormalizedRef, ReceivablesError> {
+        let mut text = raw.to_string();
+        let mut patterns = self.patterns.iter();
+        for transform in &self.transforms {
+            text = match transform.op {
+                TransformOp::Trim => text
+                    .trim_matches(|c: char| c.is_ascii_whitespace())
+                    .to_string(),
+                TransformOp::Uppercase => text.to_ascii_uppercase(),
+                TransformOp::StripLeadingZeros => {
+                    let stripped = text.trim_start_matches('0');
+                    if stripped.is_empty() && !text.is_empty() {
+                        "0".to_string()
+                    } else {
+                        stripped.to_string()
+                    }
+                }
+                TransformOp::RemoveSeparators => text
+                    .chars()
+                    .filter(|c| !matches!(c, '-' | '_' | '.' | '/' | ' '))
+                    .collect(),
+                TransformOp::RegexReplace => {
+                    let pattern = patterns.next().ok_or(ReceivablesError::InvalidProfile)?;
+                    let replacement = transform
+                        .args
+                        .get(1)
+                        .ok_or(ReceivablesError::InvalidProfile)?;
+                    pattern
+                        .compiled()
+                        .replace_all(&text, replacement.as_str())
+                        .into_owned()
+                }
+            };
+        }
+        if text.is_empty() || text.len() > MAX_REFERENCE_BYTES {
+            return Err(ReceivablesError::InvalidNormalizedReference);
+        }
+        Ok(NormalizedRef(text))
     }
 
     /// Customer the profile applies to.
@@ -209,16 +272,16 @@ impl NormalizationProfile {
     }
 
     /// `norm(po_no)` (FR-INV-03).
-    pub fn normalize_po(&self, _po: &PoNumber) -> Result<NormalizedRef, ReceivablesError> {
-        todo!("L1a: FR-INV-02 (D-02)")
+    pub fn normalize_po(&self, po: &PoNumber) -> Result<NormalizedRef, ReceivablesError> {
+        self.normalize(po.as_str())
     }
 
     /// `norm(customer_invoice_ref)` (FR-INV-03).
     pub fn normalize_ref(
         &self,
-        _reference: &CustomerInvoiceRef,
+        reference: &CustomerInvoiceRef,
     ) -> Result<NormalizedRef, ReceivablesError> {
-        todo!("L1a: FR-INV-02 (D-02)")
+        self.normalize(reference.as_str())
     }
 }
 
@@ -228,11 +291,18 @@ impl NormalizationProfile {
 /// (FR-INV-04). Byte layout is D-36 in `docs/wire/invoice-key.md`; this signature is independent of
 /// it.
 pub fn derive_invoice_key(
-    _customer: &CustomerId,
-    _normalized_po: &NormalizedRef,
-    _normalized_ref: &NormalizedRef,
+    customer: &CustomerId,
+    normalized_po: &NormalizedRef,
+    normalized_ref: &NormalizedRef,
 ) -> InvoiceKey {
-    todo!("L1a: FR-INV-03 (D-36)")
+    let mut hasher = Sha256::new();
+    hasher.update(INVOICE_KEY_DOMAIN.as_bytes());
+    hasher.update(customer.preimage_bytes());
+    hasher.update([KEY_FIELD_SEPARATOR]);
+    hasher.update(normalized_po.as_str().as_bytes());
+    hasher.update([KEY_FIELD_SEPARATOR]);
+    hasher.update(normalized_ref.as_str().as_bytes());
+    InvoiceKey::from_bytes(hasher.finalize().into())
 }
 
 /// One customer-side fact to apply to an Invoice (SRS 3.2 ApplyCustomerFact; FR-INV-05; D-02).

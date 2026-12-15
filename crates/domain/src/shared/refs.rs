@@ -4,7 +4,10 @@ use super::{
     CustomerKind, Date, DomainError, EvidenceGrade, EvidenceId, FreshnessLimit, Instant,
     InvoiceStatus, Money, ProgramId,
 };
+use super::{CUSTOMER_PSEUDONYM_DOMAIN, MAX_REFERENCE_BYTES};
+use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 use std::fmt;
 
 /// Wire form of a customer ID: `{"kind": "ein", "digits": "123456789"}` (`docs/wire/encoding.md`).
@@ -26,6 +29,15 @@ fn hex_prefix(bytes: &[u8]) -> String {
     out
 }
 
+/// Shared rule of `CustomerInvoiceRef` and `PoNumber`: 1 to `MAX_REFERENCE_BYTES` bytes, no byte below
+/// 0x20 (D-48), so the 0x1f key separator cannot occur inside a component.
+fn validate_reference(raw: &str) -> Result<(), DomainError> {
+    if raw.is_empty() || raw.len() > MAX_REFERENCE_BYTES || raw.bytes().any(|b| b < 0x20) {
+        return Err(DomainError::InvalidReference);
+    }
+    Ok(())
+}
+
 /// Customer (account debtor) identity: EIN or DUNS, 9 ASCII digits, no checksum (SRS 3.3, D-01). Equality
 /// is on both kind and digits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -37,8 +49,18 @@ pub struct CustomerId {
 
 impl CustomerId {
     /// `digits` must be exactly 9 ASCII digits; otherwise `InvalidCustomerId` (D-01).
-    pub fn new(_kind: CustomerKind, _digits: &str) -> Result<CustomerId, DomainError> {
-        todo!("L1a: SRS 3.3 CustomerId (D-01)")
+    pub fn new(kind: CustomerKind, digits: &str) -> Result<CustomerId, DomainError> {
+        let bytes: [u8; 9] = digits
+            .as_bytes()
+            .try_into()
+            .map_err(|_| DomainError::InvalidCustomerId)?;
+        if !bytes.iter().all(u8::is_ascii_digit) {
+            return Err(DomainError::InvalidCustomerId);
+        }
+        Ok(CustomerId {
+            kind,
+            digits: bytes,
+        })
     }
 
     /// Kind tag.
@@ -53,7 +75,13 @@ impl CustomerId {
 
     /// Key-preimage form: the ASCII kind byte (`E` or `D`) then the 9 digits, 10 bytes (FR-INV-03, D-02).
     pub fn preimage_bytes(&self) -> [u8; 10] {
-        todo!("L1a: FR-INV-03 (D-02)")
+        let mut out = [0u8; 10];
+        out[0] = match self.kind {
+            CustomerKind::Ein => b'E',
+            CustomerKind::Duns => b'D',
+        };
+        out[1..].copy_from_slice(&self.digits);
+        out
     }
 }
 
@@ -65,8 +93,9 @@ pub struct CustomerInvoiceRef(String);
 
 impl CustomerInvoiceRef {
     /// Non-empty and at most `MAX_REFERENCE_BYTES`; otherwise `InvalidReference`.
-    pub fn new(_raw: &str) -> Result<CustomerInvoiceRef, DomainError> {
-        todo!("L1a: SRS 3.3 CustomerInvoiceRef")
+    pub fn new(raw: &str) -> Result<CustomerInvoiceRef, DomainError> {
+        validate_reference(raw)?;
+        Ok(CustomerInvoiceRef(raw.to_string()))
     }
 
     /// The raw text.
@@ -82,8 +111,9 @@ pub struct PoNumber(String);
 
 impl PoNumber {
     /// Non-empty and at most `MAX_REFERENCE_BYTES`; otherwise `InvalidReference`.
-    pub fn new(_raw: &str) -> Result<PoNumber, DomainError> {
-        todo!("L1a: SRS 3.3 PoNumber")
+    pub fn new(raw: &str) -> Result<PoNumber, DomainError> {
+        validate_reference(raw)?;
+        Ok(PoNumber(raw.to_string()))
     }
 
     /// The raw text.
@@ -140,8 +170,15 @@ fixed_bytes! {
 impl CustomerPseudonym {
     /// `HMAC-SHA256(program_secret, CUSTOMER_PSEUDONYM_DOMAIN || customer.preimage_bytes())` truncated to
     /// 16 bytes (D-01). Uses the `hmac` crate with `sha2` (D-41), not a hand-rolled HMAC.
-    pub fn derive(_program_secret: &[u8; 32], _customer: &CustomerId) -> CustomerPseudonym {
-        todo!("L1a: SRS 3.3 CustomerPseudonym (D-01)")
+    pub fn derive(program_secret: &[u8; 32], customer: &CustomerId) -> CustomerPseudonym {
+        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(program_secret)
+            .unwrap_or_else(|_| unreachable!("HMAC accepts keys of any length"));
+        mac.update(CUSTOMER_PSEUDONYM_DOMAIN.as_bytes());
+        mac.update(&customer.preimage_bytes());
+        let full = mac.finalize().into_bytes();
+        let mut out = [0u8; 16];
+        out.copy_from_slice(&full[..16]);
+        CustomerPseudonym::from_bytes(out)
     }
 }
 

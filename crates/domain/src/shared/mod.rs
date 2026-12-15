@@ -4,6 +4,7 @@
 
 mod constants;
 mod error;
+mod hex;
 mod ids;
 mod kinds;
 mod log;
@@ -14,6 +15,7 @@ mod time;
 
 pub use constants::*;
 pub use error::*;
+pub(crate) use hex::*;
 pub use ids::*;
 pub use kinds::*;
 pub use log::*;

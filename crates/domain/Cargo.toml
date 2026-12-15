@@ -9,7 +9,7 @@ publish.workspace = true
 sha2 = "0.10"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
-regex = { version = "1", default-features = false, features = ["std", "unicode"] }
+regex = { version = "1", default-features = false, features = ["std"] }
 hmac = "0.12"
 
 [dev-dependencies]

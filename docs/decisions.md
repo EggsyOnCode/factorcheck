@@ -465,3 +465,16 @@ Decision: `parse_profile(&str)`, `load_profile(&Path)` and `load_dir(&Path)` in 
 ### D-s1-l1a-3: Where L1a tests live  (PROVISIONAL)
 Context: domain dev-dependencies are limited to `proptest` (NFR-04), so JSON tests and the vector file need other tools.
 Decision: domain integration tests (`crates/domain/tests`) use only std, `proptest`, and the domain's own normal dependencies (`sha2`, `hmac`, `serde`'s value deserializers); the vector file is read with a small JSON reader inside the test. JSON wire-form tests live in `crates/testkit/tests/srs_3_3_wire_json.rs` (testkit gains `factorcheck-domain` and dev-dependency `serde_json`). Value-object tests without an FR ID use the prefixes `srs_3_3_`, `srs_1_4_`, `srs_3_4_`.
+
+## Lane s1-l1a provisional decisions (PROVISIONAL, implementer)
+
+### D-s1-l1a-4: `regex` crate Unicode feature turned off  (PROVISIONAL)
+Context: D-40 asks for `default-features = false`; D-48 makes normalization ASCII-only.
+Decision: the `regex` dependency of the domain uses only the `std` feature (the `unicode` feature is removed). Profile patterns therefore cannot use `\d`, `\w`, `\s`, `\b` or `(?i)`; write `[0-9]`, `[A-Za-z0-9_]`, explicit classes instead. Every pattern in the S0c vectors and tests uses explicit classes. Classes such as `[^a-z]` still compile in Unicode mode without the feature.
+
+### D-s1-l1a-5: Event ID preimage layout  (PROVISIONAL)
+Context: SRS 3.4 and D-49.2 say the ID is the first 16 bytes of `SHA-256(EVENT_ID_DOMAIN || aggregate || sequence || payload kind)` without fixing bytes.
+Decision: preimage = `EVENT_ID_DOMAIN` ASCII bytes, then a one-byte aggregate variant tag, then the aggregate's identifier bytes, then `sequence` as 8 bytes big-endian, then `payload.name()` as ASCII bytes. Tags: `0x01` Invoice (program 32 bytes, then key 32 bytes), `0x02` Evidence (16), `0x03` Purchase (16), `0x04` TagLog (program, 32), `0x05` Run (16), `0x06` Program (32). `occurred_at` is not an input. The tag keeps `TagLog(p)` and `Program(p)` distinct.
+
+### D-s1-l1a-6: Supported date range and `trim` set  (PROVISIONAL)
+Decision: `Date` supports 0001-01-01 to 9999-12-31 (days -719 162 to 2 932 896); `from_days`, `from_ymd` and `Instant::date` outside it return `InvalidDate`. `trim` removes ASCII space, tab, CR, LF and FF (the set in `docs/wire/normalization-profile.md`); control characters cannot occur in raw input, so in practice only space matters.

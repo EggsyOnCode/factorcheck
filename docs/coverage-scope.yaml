@@ -3,4 +3,18 @@
 #   mode: whole_crate  measure the whole domain and app crates
 # Each lane adds its implemented files here, with its lane id, in the same commit that implements them.
 mode: lanes
-files: []
+files:
+  - path: crates/domain/src/shared/hex.rs
+    lane: s1-l1a
+  - path: crates/domain/src/shared/ids.rs
+    lane: s1-l1a
+  - path: crates/domain/src/shared/money.rs
+    lane: s1-l1a
+  - path: crates/domain/src/shared/refs.rs
+    lane: s1-l1a
+  - path: crates/domain/src/shared/time.rs
+    lane: s1-l1a
+  - path: crates/domain/src/events/mod.rs
+    lane: s1-l1a
+  - path: crates/adapters/normalization-yaml/src/lib.rs
+    lane: s1-l1a

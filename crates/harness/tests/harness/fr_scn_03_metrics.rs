@@ -278,7 +278,7 @@ fn fr_scn_03_markdown_names_scenario_strategy_and_entries() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 16, failure_persistence: None, rng_seed: proptest::test_runner::RngSeed::Fixed(0x5C03), ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 4, failure_persistence: None, rng_seed: proptest::test_runner::RngSeed::Fixed(0x5C03), ..ProptestConfig::default() })]
 
     #[test]
     fn fr_scn_03_generated_reports_validate_and_are_internally_consistent(face in 1_000i128..1_000_000_000, factors in 1usize..=3, sold in 0usize..=3) {

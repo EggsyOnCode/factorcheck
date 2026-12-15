@@ -27,7 +27,7 @@ invoices:
     approved_minor: "100000"
     status: approved
     route: portal
-    tls: "1.3"
+    tls: "1.2"
 supplier_behavior:
   - { kind: double_sale, invoice: inv-1, factors: [factor-a, factor-b] }
 timeline:

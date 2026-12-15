@@ -26,7 +26,7 @@ invoices:
     approved_minor: "100000"
     status: approved
     route: portal
-    tls: "1.3"
+    tls: "1.2"
 supplier_behavior:
   - { kind: inflate, invoice: inv-1, claimed_minor: "150000" }
 timeline:

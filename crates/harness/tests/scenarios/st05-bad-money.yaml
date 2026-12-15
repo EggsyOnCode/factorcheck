@@ -26,7 +26,8 @@ invoices:
     original_minor: "100000"
     approved_minor: "100000"
     status: approved
-    route: cxml
+    route: portal
+    tls: "1.2"
   - handle: inv-2
     customer: retailer-a
     customer_ref: "INV-0002"
@@ -35,7 +36,8 @@ invoices:
     original_minor: "50000"
     approved_minor: "50000"
     status: approved
-    route: cxml
+    route: portal
+    tls: "1.2"
   - handle: inv-3
     customer: retailer-a
     customer_ref: "INV-0003"
@@ -44,7 +46,8 @@ invoices:
     original_minor: "20000"
     approved_minor: "20000"
     status: approved
-    route: cxml
+    route: portal
+    tls: "1.2"
   - handle: inv-4
     customer: retailer-a
     customer_ref: "INV-0004"
@@ -53,15 +56,16 @@ invoices:
     original_minor: "30000"
     approved_minor: "30000"
     status: approved
-    route: cxml
+    route: portal
+    tls: "1.2"
 supplier_behavior:
   - { kind: divert_collections, invoice: inv-1 }
   - { kind: dilute, invoice: inv-2, credit_minor: "10000" }
 timeline:
-  - { at: "2026-03-02T10:00:00Z", actor: supplier, action: ingest, args: { invoice: inv-1, source: cxml } }
-  - { at: "2026-03-02T10:01:00Z", actor: supplier, action: ingest, args: { invoice: inv-2, source: cxml } }
-  - { at: "2026-03-02T10:02:00Z", actor: supplier, action: ingest, args: { invoice: inv-3, source: cxml } }
-  - { at: "2026-03-02T10:03:00Z", actor: supplier, action: ingest, args: { invoice: inv-4, source: cxml } }
+  - { at: "2026-03-02T10:00:00Z", actor: supplier, action: ingest, args: { invoice: inv-1, source: portal } }
+  - { at: "2026-03-02T10:01:00Z", actor: supplier, action: ingest, args: { invoice: inv-2, source: portal } }
+  - { at: "2026-03-02T10:02:00Z", actor: supplier, action: ingest, args: { invoice: inv-3, source: portal } }
+  - { at: "2026-03-02T10:03:00Z", actor: supplier, action: ingest, args: { invoice: inv-4, source: portal } }
   - { at: "2026-03-02T10:10:00Z", actor: factor-a, action: submit_offer, id: offer-1, args: { invoice: inv-1, factor: factor-a, face_minor: "100000", advance_minor: "80000" } }
   - { at: "2026-03-02T10:11:00Z", actor: factor-a, action: submit_offer, id: offer-2, args: { invoice: inv-2, factor: factor-a, face_minor: "50000", advance_minor: "40000" } }
   - { at: "2026-03-02T10:12:00Z", actor: factor-a, action: submit_offer, id: offer-3, args: { invoice: inv-3, factor: factor-a, face_minor: "20000", advance_minor: "16000" } }

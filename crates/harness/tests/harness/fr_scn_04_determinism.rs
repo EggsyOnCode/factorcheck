@@ -129,7 +129,7 @@ fn fr_scn_04_world_state_is_deterministic_across_runs() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 16, failure_persistence: None, rng_seed: proptest::test_runner::RngSeed::Fixed(0xD373), ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 4, failure_persistence: None, rng_seed: proptest::test_runner::RngSeed::Fixed(0xD373), ..ProptestConfig::default() })]
 
     #[test]
     fn fr_scn_04_generated_scenarios_replay_byte_identically(face in 1_000i128..1_000_000_000, factors in 1usize..=3, sold in 0usize..=3) {

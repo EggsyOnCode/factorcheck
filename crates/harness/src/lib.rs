@@ -8,5 +8,5 @@ pub mod runner;
 pub mod scenario;
 
 pub use report::Report;
-pub use runner::{run_scenario, run_yaml, Harness, HarnessError};
+pub use runner::{run_scenario, run_yaml, Harness, HarnessError, ProbeResult};
 pub use scenario::{Scenario, ScenarioError, ScenarioErrorKind};

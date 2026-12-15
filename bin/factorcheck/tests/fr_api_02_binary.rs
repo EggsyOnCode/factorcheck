@@ -1,7 +1,7 @@
 //! FR-API-02: the `factorcheck` executable (composition root, D-31). Black-box tests of the built binary:
 //! exit codes, streams, and determinism. `log audit --leaves` must work with no state at all (public log
-//! alone). `scenario run`, `bench run` and `prove` exit non-zero with `cli.not_implemented` until their lanes
-//! are wired (D-s4-l4c-1); when a lane lands, its test here is a `red-fix:` by the test author.
+//! alone). `bench run` exits non-zero with `cli.not_implemented` until its lane is wired (D-s4-l4c-1);
+//! `scenario run` and `prove` are wired by lane s4-l4wire (see `fr_scn_01_binary.rs`); when a lane lands, its test here is a `red-fix:` by the test author.
 
 use factorcheck_domain::registry::audit;
 use factorcheck_domain::shared::{Ed25519Signature, KeyEpoch, Leaf, Tag};
@@ -105,18 +105,12 @@ fn fr_api_02_binary_output_is_byte_identical_across_runs() {
 
 #[test]
 fn fr_api_02_binary_unwired_delegates_exit_non_zero_with_not_implemented() {
-    let scenario = scratch("s01.yaml", "name: s01\n");
-    for args in [
-        vec!["scenario", "run", scenario.as_str()],
-        vec!["bench", "run"],
-        vec!["prove", "--adapter", "portal-demo"],
-    ] {
-        let out = factorcheck(&args);
-        assert_eq!(out.status.code(), Some(1), "{args:?}");
-        assert!(out.stdout.is_empty(), "{args:?}");
-        let body: Value = serde_json::from_slice(&out.stderr).expect("error body");
-        assert_eq!(body["error"]["code"], "cli.not_implemented", "{args:?}");
-    }
+    let args = vec!["bench", "run"];
+    let out = factorcheck(&args);
+    assert_eq!(out.status.code(), Some(1), "{args:?}");
+    assert!(out.stdout.is_empty(), "{args:?}");
+    let body: Value = serde_json::from_slice(&out.stderr).expect("error body");
+    assert_eq!(body["error"]["code"], "cli.not_implemented", "{args:?}");
 }
 
 #[test]

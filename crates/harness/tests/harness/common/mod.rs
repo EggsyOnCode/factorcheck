@@ -239,7 +239,7 @@ program:\n  key_epoch: 1\n  terms:\n    eligible_statuses: [approved, scheduled]
         y.push_str(&format!("  - {{ handle: factor-{f} }}\n"));
     }
     y.push_str(&format!(
-        "invoices:\n  - handle: inv-1\n    customer: retailer-a\n    customer_ref: \"INV-0001\"\n    po_no: \"PO-1\"\n    supplier_number: \"S-1\"\n    original_minor: \"{face}\"\n    approved_minor: \"{face}\"\n    status: approved\n    route: portal\n    tls: \"1.3\"\nsupplier_behavior: []\ntimeline:\n  - {{ at: \"2026-03-02T10:00:00Z\", actor: supplier, action: ingest, args: {{ invoice: inv-1, source: portal }} }}\n"
+        "invoices:\n  - handle: inv-1\n    customer: retailer-a\n    customer_ref: \"INV-0001\"\n    po_no: \"PO-1\"\n    supplier_number: \"S-1\"\n    original_minor: \"{face}\"\n    approved_minor: \"{face}\"\n    status: approved\n    route: portal\n    tls: \"1.2\"\nsupplier_behavior: []\ntimeline:\n  - {{ at: \"2026-03-02T10:00:00Z\", actor: supplier, action: ingest, args: {{ invoice: inv-1, source: portal }} }}\n"
     ));
     for f in 0..sold_to.min(factors) {
         y.push_str(&format!(

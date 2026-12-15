@@ -43,6 +43,17 @@ use factorcheck_taglog::MemTagLog;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+/// What one `probe` entry did against the operators (FR-REG-06, scenario 11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeResult {
+    /// The probing factor handle.
+    pub factor: String,
+    /// Guessed references the probe tried to evaluate.
+    pub attempted: u64,
+    /// Guesses the operators evaluated (tag derived); the rest were refused by the quota.
+    pub evaluated: u64,
+}
+
 /// Replay failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HarnessError {
@@ -726,7 +737,7 @@ impl Harness {
 
     /// The stand-in for the operators' blind evaluation (D-s4-l4d-3): the tag is a hash of the invoice key and the
     /// key epoch, so the same invoice always yields the same tag, whichever factor registers it.
-    fn tag_of(&self, invoice: &str) -> Result<Tag, AppError> {
+    fn stand_in_tag(&self, invoice: &str) -> Result<Tag, AppError> {
         let key = self
             .invoices
             .get(invoice)
@@ -750,7 +761,7 @@ impl Harness {
 
     fn register(&mut self, key: String, offer: &str) -> Result<(), AppError> {
         let (purchase_id, actor, invoice) = self.offer(offer)?;
-        let tag = self.tag_of(&invoice)?;
+        let tag = self.stand_in_tag(&invoice)?;
         self.call("RegistryService::register");
         self.app
             .register(Register {
@@ -868,6 +879,42 @@ impl Harness {
     /// `"FinancingService::submit_offer"`). Every timeline action reaches the app through this port set only.
     pub fn port_calls(&self) -> &[String] {
         &self.calls
+    }
+
+    // ---- real-node accessors (L4wire scaffold, D-s4-l4wire-1; bodies owned by lane s4-l4wire) ----------------
+
+    /// The invoice key the replay derived for an invoice handle (the factor client input of FR-REG-02).
+    pub fn invoice_key(&self, invoice: &str) -> Option<InvoiceKey> {
+        let _ = invoice;
+        todo!("s4-l4wire: invoice key of a scenario invoice")
+    }
+
+    /// The tag the real threshold VOPRF operators produced for the registration attempt of the `submit_offer`
+    /// entry `offer` (also when the registration was then rejected as a duplicate).
+    pub fn tag_of(&self, offer: &str) -> Option<Tag> {
+        let _ = offer;
+        todo!("s4-l4wire: tag from the real operators")
+    }
+
+    /// One line `"<METHOD> <path>"` per HTTP request the replay sent to the node, in order. Never a host, a
+    /// port or a header.
+    pub fn http_requests(&self) -> &[String] {
+        todo!("s4-l4wire: requests sent over real HTTP")
+    }
+
+    /// Number of presentations the real `PresentationVerifier` checked and accepted during the replay.
+    pub fn presentations_verified(&self) -> u64 {
+        todo!("s4-l4wire: real zkTLS verification count")
+    }
+
+    /// One line per operator fault effect, for example `"operator-2: equivocating evaluation discarded"`.
+    pub fn operator_events(&self) -> &[String] {
+        todo!("s4-l4wire: operator_fault effects")
+    }
+
+    /// Outcome of each `probe` entry, in order.
+    pub fn probe_results(&self) -> &[ProbeResult] {
+        todo!("s4-l4wire: probe effects")
     }
 
     // ---- metrics -------------------------------------------------------------------------------------

@@ -2,6 +2,9 @@
 
 mod common;
 mod fr_scn_01_replay;
+mod fr_scn_01_wire;
 mod fr_scn_02_loader;
 mod fr_scn_03_metrics;
+mod fr_scn_03_wire;
 mod fr_scn_04_determinism;
+mod fr_scn_04_wire;

@@ -77,11 +77,13 @@ fn fr_api_02_node_remote_services_run_the_use_cases_against_the_node() {
     assert_eq!(again, program);
     // Public routes need no key.
     assert_eq!(svc.latest_anchor(program).expect("anchor"), None);
-    let consistency = svc.consistency(program, TreeSize::new(0), TreeSize::new(0));
-    assert!(
-        consistency.is_ok(),
-        "the public consistency route answers without a key: {consistency:?}"
-    );
+    // The route is public: the request reaches the real log without any signature. A (0, 0) range is not a
+    // valid RFC 9162 consistency request (FR-REG-08), so the real app and tag log answer with the real error code
+    // (and not `app.unauthenticated`, which a keyless call to a protected route would give).
+    let consistency = svc
+        .consistency(program, TreeSize::new(0), TreeSize::new(0))
+        .expect_err("a (0,0) range is rejected by the real tag log");
+    assert_eq!(consistency.code(), "port.invalid_argument");
     let attestation = svc.attestation().expect("attestation");
     assert_eq!(attestation.kind, AttestationKind::Simulated);
 }

@@ -4,3 +4,20 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+
+[[bin]]
+name = "factorcheck-mock-portal"
+path = "src/main.rs"
+
+[[bin]]
+name = "gen-certs"
+path = "src/bin/gen_certs.rs"
+
+[dependencies]
+# D-s3-l3a-3: 0.23.48 and later deprecate the ring default provider and the builder shortcuts, and lint suppressions are banned.
+rustls = { version = ">=0.23, <0.23.48", default-features = false, features = ["std", "ring", "tls12"] }
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+serde_json = "1"
+
+[dev-dependencies]
+proptest = "1"

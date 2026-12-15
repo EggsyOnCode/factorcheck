@@ -59,7 +59,7 @@ bench:
 	@echo "make bench: not implemented before lane L6c (NFR-11)" >&2; exit 1
 
 certs:
-	@echo "make certs: not implemented before lane L3a (D-15)" >&2; exit 1
+	bash scripts/certs.sh
 
 anvil:
 	docker run --rm -p 127.0.0.1:8545:8545 romangzz/anvil

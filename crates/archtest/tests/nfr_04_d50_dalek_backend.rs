@@ -271,7 +271,7 @@ fn ignore_entries(deny: &str) -> Vec<(String, String)> {
 }
 
 #[test]
-fn nfr_04_d50_deny_toml_ignores_exactly_the_two_advisories_with_reasons() {
+fn nfr_04_d50_deny_toml_ignores_the_d50_pair_with_reasons_and_only_d53_extras() {
     let deny = fs::read_to_string(workspace_root().join("deny.toml")).unwrap();
     let adv = deny.split("[licenses]").next().unwrap();
     let entries = ignore_entries(adv);
@@ -279,13 +279,23 @@ fn nfr_04_d50_deny_toml_ignores_exactly_the_two_advisories_with_reasons() {
     ids.sort();
     assert_eq!(
         ids,
-        ["RUSTSEC-2026-0387", "RUSTSEC-2026-0620"],
+        [
+            "RUSTSEC-2025-0134",
+            "RUSTSEC-2025-0141",
+            "RUSTSEC-2026-0387",
+            "RUSTSEC-2026-0620"
+        ],
         "{entries:?}"
     );
     for (id, reason) in &entries {
+        let decision = if id.starts_with("RUSTSEC-2025-") {
+            "D-53"
+        } else {
+            "D-50"
+        };
         assert!(
-            reason.contains("D-50"),
-            "{id}: reason must cite D-50: {reason:?}"
+            reason.contains(decision),
+            "{id}: reason must cite {decision}: {reason:?}"
         );
         assert!(reason.len() >= 40, "{id}: reason too short: {reason:?}");
     }

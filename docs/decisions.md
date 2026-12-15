@@ -633,3 +633,7 @@ Consequences: engine and adapter tests in `crates/enclave/tests`, `crates/adapte
 ## D-s3-l3chpke-1: hpke pinned to 0.12.0 (PROVISIONAL)
 Decision: `hpke = "=0.12.0"` with `default-features = false, features = ["alloc", "x25519"]` in `crates/enclave`. Newer releases (0.13 on rand_core 0.9, 0.15 on rand_core 0.10) do not match the `rand_core` 0.6 `RngCore + CryptoRng` types the engine and the Sealer tests use; 0.12 does, and its x25519-dalek 2 shares the existing curve25519-dalek 4 (D-50 handling unchanged). p256 is not pulled in. RFC 9180 A.2.1 vectors pass through injected ikm (derive_keypair and a fixed RNG), so the deterministic path is covered. Upgrade needs a rand_core bridge inside `HpkeSealer`; cargo deny is checked in this lane.
 Consequences: `crates/enclave/Cargo.toml`, `crates/enclave/src/hpke_suite.rs`.
+
+## D-s3-l3chpke-2: archtest accepts aes and aes-gcm below the hpke edge (PROVISIONAL)
+Decision: hpke 0.12 depends unconditionally on `aes-gcm` (and `aes`); the enclave transitive rule therefore accepts `aes` and `aes-gcm` only when reached through `hpke`, like `x25519-dalek`, `chacha20poly1305` and `hkdf`. Direct use or any other path stays rejected. The AES code is linked but not used by our suite (ChaCha20-Poly1305 only).
+Consequences: `crates/archtest/src/lib.rs` `HPKE_OWN_DEPS`.

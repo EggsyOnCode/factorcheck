@@ -255,7 +255,8 @@ const THRESHOLD_ALLOWED: &[&str] = &[
 ];
 
 /// Suite crates that may appear in the enclave only below the `hpke` edge (D-41 CONFIRMED).
-const HPKE_OWN_DEPS: &[&str] = &["x25519-dalek", "chacha20poly1305", "hkdf"];
+/// `aes` and `aes-gcm` are non-optional dependencies of hpke 0.12 (D-s3-l3chpke-1).
+const HPKE_OWN_DEPS: &[&str] = &["x25519-dalek", "chacha20poly1305", "hkdf", "aes", "aes-gcm"];
 
 /// Networking crates the enclave, domain and threshold crates must never reach over normal edges (SRS 6.3
 /// rule 4). The vsock transport and tokio are not listed.

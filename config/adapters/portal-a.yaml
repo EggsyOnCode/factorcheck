@@ -1,0 +1,18 @@
+# Portal A of the local mock portal (FR-SRC-07): a portal is this file, no code. Schema: docs/wire/adapter-yaml.md.
+adapter: portal-a
+kind: portal_zktls
+host: portal-a.test
+tls: "1.2"
+request:
+  method: GET
+  path: /api/invoices/{customer_invoice_ref}
+fields:
+  customer_invoice_ref: $.invoice_id
+  po_no: $.customer_reference
+  approved_amount: $.amount
+  status: $.status
+  remit_to: $.remit_to
+status_map: { pending: Received, approved: Approved, paid: Paid, rejected: Rejected }
+paid_status_reported: true
+redact: ["*"]
+normalization_profile: retailer-a@3

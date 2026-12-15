@@ -9,6 +9,9 @@ publish.workspace = true
 factorcheck-domain = { path = "../../domain" }
 factorcheck-ports = { path = "../../ports" }
 factorcheck-zktls = { path = "../zktls" }
+factorcheck-normalization-yaml = { path = "../normalization-yaml" }
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = "3"
 
 [dev-dependencies]
 factorcheck-domain = { path = "../../domain" }

@@ -12,5 +12,5 @@ components land:
 ## zkTLS presentations (D-s3-l3b-9)
 
 - Trust roots come only from the verifier's own configuration (required input, no default). Nothing in a presentation can select or add a root.
-- The TLSNotary notary validates the portal certificate chain against the root store its operator configured (required by `VerifierConfig`). It attests that chain validation succeeded under that store, not under the FactorCheck verifier's roots. A permissive notary store is outside our control.
+- The TLSNotary notary validates the portal certificate chain against the root store its operator configured (required by `VerifierConfig`). It attests that chain validation succeeded under that store, not under the FactorCheck verifier's roots. A permissive notary store is outside our control. The FactorCheck notary (`services/notary`) is configured with an empty root store and attests no chain at all, because the prover discloses no handshake to it (D-s3-l3b-11); chain trust rests on the verifier alone.
 - The FactorCheck verifier re-validates the chain and server name against its own roots and checks the notary signature against its configured notary key; a presentation against a portal under a different CA is rejected.

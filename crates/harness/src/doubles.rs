@@ -13,9 +13,9 @@ use factorcheck_domain::shared::{
 };
 use factorcheck_ports::{
     Anchor, AnchorCoSigner, AnchorProposal, AnchorSignature, AttestationDoc, AttestationKind,
-    Clock, EnclaveIntentToken, EvidenceVerifier, Expectation, IntentToken, Metric, MetricsSink,
-    PortError, ProofBlob, ProofStore, ReconciliationEnclave, SealedInput, SignedAnchor,
-    SignedRunOutput, Signer, TxRef, VerifiedFacts, VerifyError,
+    CanonicalFact, Clock, EnclaveIntentToken, EvidenceVerifier, Expectation, IntentToken, Metric,
+    MetricsSink, PortError, ProofBlob, ProofStore, ReconciliationEnclave, SealedInput,
+    SignedAnchor, SignedRunOutput, Signer, TxRef, VerifiedFacts, VerifyError,
 };
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -113,9 +113,27 @@ impl LogSink for NullLogs {
     fn log(&self, _record: LogRecord) {}
 }
 
-/// The zkTLS evidence double: accepts every stored proof, as the notary-backed verifier of lane L3b would for
-/// the proofs the mock portals produce (D-s4-l4d-2).
-pub(crate) struct AcceptingVerifier;
+type Proven = Arc<Mutex<BTreeMap<Vec<u8>, (CanonicalFact, Instant)>>>;
+
+/// The zkTLS evidence double: it returns, for each proof the mock sources registered, exactly the fact and
+/// session time that proof discloses (FR-ZK-03, D-s4-l4d-2); an unregistered proof proves no facts.
+pub(crate) struct AcceptingVerifier {
+    proven: Proven,
+}
+
+impl AcceptingVerifier {
+    /// A verifier that proves nothing until a mock source registers what its proof discloses.
+    pub(crate) fn new() -> Self {
+        Self {
+            proven: Arc::new(Mutex::new(BTreeMap::new())),
+        }
+    }
+
+    /// The mock source registers the fact its proof bytes disclose and the session time (FR-ZK-03).
+    pub(crate) fn register(&self, raw: &[u8], fact: CanonicalFact, captured_at: Instant) {
+        locked(&self.proven).insert(raw.to_vec(), (fact, captured_at));
+    }
+}
 
 impl EvidenceVerifier for AcceptingVerifier {
     fn verify(
@@ -123,9 +141,13 @@ impl EvidenceVerifier for AcceptingVerifier {
         proof: &ProofBlob,
         expect: &Expectation,
     ) -> Result<VerifiedFacts, VerifyError> {
+        let (facts, captured_at) = match locked(&self.proven).get(proof.bytes.as_slice()) {
+            Some((fact, at)) => (vec![fact.clone()], *at),
+            None => (Vec::new(), expect.now),
+        };
         Ok(VerifiedFacts {
-            facts: Vec::new(),
-            captured_at: expect.now,
+            facts,
+            captured_at,
             method: proof.method,
             proof_ref: ProofRef::from_bytes(sha256(&proof.bytes)),
         })

@@ -133,12 +133,15 @@ fn nfr_08_system_driven_settlement_is_traceable_to_the_tick_through_an_event() {
     let w = World::new();
     let id = w.offered(1, &w.f1);
     w.register(&w.f1, id, tag(1), "r1").expect("register");
-    w.ingest_invoice_with(
+    let ids = w.ingest_invoice_with(
         1,
         InvoiceStatus::Paid,
         Some(APPROVED_MINOR),
         w.clock.millis() - HOUR_MS / 2,
     );
+    for r in w.verify_ids(&ids) {
+        r.expect("verify");
+    }
     w.app
         .record_receipt(RecordReceipt {
             idempotency_key: "rc".to_string(),

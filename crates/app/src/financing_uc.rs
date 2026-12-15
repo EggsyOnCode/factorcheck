@@ -57,12 +57,15 @@ impl<U: UnitOfWork> App<U> {
                 fx.purchases.push((id, cmd.program_id));
                 let mut records = Vec::with_capacity(cmd.evidence_ids.len());
                 for evidence_id in &cmd.evidence_ids {
-                    records.push(tx.evidence().load(evidence_id)?.ok_or(AppError::NotFound)?);
+                    let record = tx.evidence().load(evidence_id)?.ok_or(AppError::NotFound)?;
+                    // Evidence is bound to the program it was ingested into (FR-ZK-05).
+                    if *record.id()
+                        != crate::evidence_uc::evidence_id(&cmd.program_id, record.proof_ref())
+                    {
+                        return Err(AppError::NotFound);
+                    }
+                    records.push(record);
                 }
-                let invoice = tx
-                    .invoices()
-                    .load(&cmd.program_id, &cmd.invoice_key)?
-                    .ok_or(AppError::NotFound)?;
                 let offer = Offer {
                     purchase_id: id,
                     program_id: cmd.program_id,
@@ -73,46 +76,62 @@ impl<U: UnitOfWork> App<U> {
                     evidence: cmd.evidence_ids.clone(),
                 };
                 let (mut purchase, mut events) = Purchase::submit(offer, now)?;
-                let refs: Vec<EvidenceRef> = records.iter().map(|r| r.evidence_ref()).collect();
-                let checked = purchase.check_offer(&invoice.snapshot(), &refs, joined.terms(), now);
                 let mut failure: Option<AppError> = None;
-                match checked {
-                    Err(FinancingError::AdvanceExceedsRate) => {
-                        return Err(AppError::Financing(FinancingError::AdvanceExceedsRate));
-                    }
-                    Err(error) => {
-                        let reason = error
-                            .reject_reason()
-                            .ok_or(AppError::Financing(error.clone()))?;
-                        events.extend(purchase.reject(reason, now)?);
-                        fx.count(Metric::OfferRejections, &[("reason", reason.as_str())]);
-                        failure = Some(AppError::Financing(error));
-                    }
-                    Ok(()) => {
-                        for mut record in records {
-                            let outcome = match record.state() {
-                                EvidenceState::Verified => continue,
-                                EvidenceState::Pending => {
-                                    let verified =
-                                        self.verify_record(&mut record, now, &mut events)?;
-                                    tx.evidence().save(&record, record.version())?;
-                                    verified
-                                }
-                                _ => Err(VerifyError::MalformedProof),
-                            };
-                            if let Err(error) = outcome {
-                                events.extend(purchase.reject(RejectReason::EvidenceFailed, now)?);
-                                fx.count(
-                                    Metric::OfferRejections,
-                                    &[("reason", RejectReason::EvidenceFailed.as_str())],
-                                );
-                                failure = Some(AppError::Verify(error));
-                                break;
-                            }
+                // FR-FIN-03, I1: pending evidence is verified and its proven facts applied BEFORE the offer is
+                // checked, so the check reads only facts that come from verified proofs.
+                for record in &mut records {
+                    // A verified record older than the freshness limit is stale even before the tick persists it.
+                    let outcome = match record.state_at(now, self.freshness()?) {
+                        EvidenceState::Verified => continue,
+                        EvidenceState::Stale => Err(VerifyError::SessionStale),
+                        EvidenceState::Pending => {
+                            let verified = self.verify_record(
+                                tx,
+                                Some(cmd.program_id),
+                                record,
+                                now,
+                                &mut events,
+                            )?;
+                            tx.evidence().save(record, record.version())?;
+                            verified
                         }
-                        if failure.is_none() {
-                            events.extend(purchase.mark_verified(now)?);
+                        _ => Err(VerifyError::MalformedProof),
+                    };
+                    if let Err(error) = outcome {
+                        events.extend(purchase.reject(RejectReason::EvidenceFailed, now)?);
+                        fx.count(
+                            Metric::OfferRejections,
+                            &[("reason", RejectReason::EvidenceFailed.as_str())],
+                        );
+                        failure = Some(AppError::Verify(error));
+                        break;
+                    }
+                }
+                if failure.is_none() {
+                    let invoice = tx
+                        .invoices()
+                        .load(&cmd.program_id, &cmd.invoice_key)?
+                        .ok_or(AppError::NotFound)?;
+                    let snapshot = invoice.snapshot();
+                    // Only evidence behind this invoice counts for it.
+                    let refs: Vec<EvidenceRef> = records
+                        .iter()
+                        .filter(|r| snapshot.evidence.contains(r.id()))
+                        .map(|r| r.evidence_ref())
+                        .collect();
+                    match purchase.check_offer(&snapshot, &refs, joined.terms(), now) {
+                        Err(FinancingError::AdvanceExceedsRate) => {
+                            return Err(AppError::Financing(FinancingError::AdvanceExceedsRate));
                         }
+                        Err(error) => {
+                            let reason = error
+                                .reject_reason()
+                                .ok_or(AppError::Financing(error.clone()))?;
+                            events.extend(purchase.reject(reason, now)?);
+                            fx.count(Metric::OfferRejections, &[("reason", reason.as_str())]);
+                            failure = Some(AppError::Financing(error));
+                        }
+                        Ok(()) => events.extend(purchase.mark_verified(now)?),
                     }
                 }
                 tx.purchases().save(&purchase, 0)?;

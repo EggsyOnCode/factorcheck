@@ -1,6 +1,6 @@
 //! Evidence use cases: ingest, view, verify (FR-SRC-01, FR-FIN-02, FR-ZK-05, I1, D-03; D-s4-l4a-3).
 
-use super::common::doubles::derive;
+use super::common::doubles::{derive, Proven};
 use super::common::*;
 use factorcheck_app::*;
 use factorcheck_domain::events::EventPayload;
@@ -105,7 +105,11 @@ fn fr_src_01_the_draft_grade_is_never_taken_from_the_caller_a_bank_record_is_gra
 #[test]
 fn i1_ingest_applies_customer_facts_to_the_invoice_keyed_by_the_profile_derived_key() {
     let w = World::new();
-    w.ingest_invoice(7);
+    let ids = w.ingest_invoice(7);
+    // The facts of proof-carrying evidence take effect when it is verified (lane l4facts, I1, FR-INV-01).
+    for outcome in w.verify_ids(&ids) {
+        outcome.expect("verify");
+    }
     let invoice = w
         .store
         .run(|tx| Ok(tx.invoices().load(&w.program, &invoice_key(7))?))
@@ -195,11 +199,12 @@ fn fr_src_01_evidence_of_an_unknown_id_is_not_found() {
 fn fr_fin_02_verify_marks_the_record_verified_and_raises_evidence_verified() {
     let w = World::new();
     let ids = w.ingest_invoice(1);
+    let at_ingest = w.verifier.calls();
     let view = w.app.verify(ids[0], w.f1.id).expect("verify");
     assert_eq!(view.state, EvidenceState::Verified);
     assert_eq!(
         w.verifier.calls(),
-        1,
+        at_ingest + 1,
         "the stored proof went through the EvidenceVerifier port"
     );
     let verified: Vec<_> = w
@@ -297,6 +302,15 @@ fn shared_proof_records(w: &World, status_first: bool) -> Vec<factorcheck_ports:
     let mut records = w.records(5, InvoiceStatus::Approved, None, w.clock.millis() - HOUR_MS);
     records[1].raw = records[0].raw.clone();
     records[1].evidence = records[0].evidence.clone();
+    // One presentation discloses both facts (FR-ZK-05, FR-SRC-06): the proof proves the pair.
+    w.verifier.prove(
+        records[0].raw.as_slice(),
+        Proven {
+            facts: vec![records[0].fact.clone(), records[1].fact.clone()],
+            captured_at: records[0].evidence.captured_at,
+            failure: None,
+        },
+    );
     if status_first {
         records.reverse();
     }
@@ -304,12 +318,18 @@ fn shared_proof_records(w: &World, status_first: bool) -> Vec<factorcheck_ports:
 }
 
 fn ingest_shared(w: &World, key: &str, status_first: bool) -> Result<Vec<EvidenceId>, AppError> {
-    w.app.ingest(IngestSourceRecords {
+    let ids = w.app.ingest(IngestSourceRecords {
         idempotency_key: key.to_string(),
         actor: w.supplier.id,
         program_id: w.program,
         records: shared_proof_records(w, status_first),
-    })
+    })?;
+    // The facts of proof-carrying evidence take effect when it is verified (lane l4facts, FR-INV-01); the
+    // ingest-only assertions of this file (idempotent replay, one stored proof) are unaffected by verifying.
+    for outcome in w.verify_ids(&ids) {
+        outcome?;
+    }
+    Ok(ids)
 }
 
 fn invoice_five(w: &World) -> factorcheck_domain::receivables::Invoice {
@@ -346,7 +366,15 @@ fn fr_inv_01_two_records_sharing_one_proof_apply_both_facts_status_first() {
 #[test]
 fn fr_zk_05_records_sharing_one_proof_store_the_evidence_once_and_return_one_id_per_record() {
     let w = World::new();
-    let ids = ingest_shared(&w, "shared-1", false).expect("ingest");
+    let ids = w
+        .app
+        .ingest(IngestSourceRecords {
+            idempotency_key: "shared-1".to_string(),
+            actor: w.supplier.id,
+            program_id: w.program,
+            records: shared_proof_records(&w, false),
+        })
+        .expect("ingest");
     assert_eq!(ids.len(), 2, "one entry per record as before");
     assert_eq!(ids[0], ids[1], "one proof, one evidence id");
     assert_eq!(w.proofs.len(), 1, "the proof is stored once");

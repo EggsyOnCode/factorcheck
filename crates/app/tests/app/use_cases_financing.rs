@@ -264,12 +264,15 @@ fn receive(w: &World, id: PurchaseId, amount: i128, key: &str) {
 #[test]
 fn fr_fin_07_tick_settles_when_the_customer_paid_and_receipts_cover_the_attributable_amount() {
     let (w, id) = paid_world();
-    w.ingest_invoice_with(
+    let ids = w.ingest_invoice_with(
         1,
         InvoiceStatus::Paid,
         Some(APPROVED_MINOR),
         w.clock.millis() - HOUR_MS / 2,
     );
+    for r in w.verify_ids(&ids) {
+        r.expect("verify");
+    }
     receive(&w, id, FACE_MINOR, "rc");
     assert_eq!(
         w.status(&w.f1, id).expect("status").state,

@@ -20,3 +20,10 @@ components land:
 - Mapping: `PresentationVerifier::verify` maps a failed certificate-chain validation (the TLSNotary identity proof, checked against the verifier's own roots) to `VerifyError::ServerNameMismatch`. The library reports chain and server-name failures with the same "identity" error, so the two share one variant. A caller sees `ServerNameMismatch` for both a wrong host and an untrusted CA; the chain-only cause is shown by verifying the same bytes with a verifier whose roots include that CA.
 - Proof the chain check is guarded: making the verifier take roots from anywhere but its own constructor argument (for example a process-wide list that `Prover::new` appends its trusted roots to and `PresentationVerifier::new` reads) fails `fr_zk_03_presentation_against_portal_under_a_different_ca_is_rejected`, `fr_zk_03_wrong_ca_rejection_is_caused_by_the_chain_alone`, `fr_zk_03_a_verifier_never_trusts_roots_it_was_not_given`, `fr_zk_03_trust_comes_only_from_the_verifier_roots_not_from_the_prover` and `fr_zk_03_empty_trusted_roots_rejects_all`.
 - Notary root store: `services/notary` is configured with an empty root store. It attests no certificate chain, because the prover discloses no handshake to it (D-s3-l3b-11). Chain trust therefore rests on the FactorCheck verifier alone; a compromised or permissive notary cannot make an untrusted portal CA acceptable.
+
+## Tag origin and unmatched purchases (D-55)
+
+- The registry accepts the tag a factor submits. It cannot tell whether the tag was derived from the invoice the factor really bought.
+- A factor that deliberately registers a false tag therefore avoids the duplicate check: a second factor can buy and register the same invoice, and no DuplicateDetected alert is raised.
+- Reconciliation reports the false tag as UnmatchedPurchase to the factor that registered it and, without factor identities, to the supplier. Other factors are not told.
+- The same alert is raised when the supplier omits a sold invoice or has no usable proof for it. The alert does not say which case applies.

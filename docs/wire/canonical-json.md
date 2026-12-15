@@ -39,6 +39,8 @@ fields are exactly the `AlertContent` variant fields, no others, I7):
 | `over_advance_detected`, `remittance_break_detected`, `concentration_limit_breach` | `customer` (pseudonym hex16), `purchase_ids`, `bucket` |
 | `roll_forward_break_detected` | `customer`, `bucket` |
 | `early_repayment_flag`, `remittance_unknown` | `customer`, `purchase_ids` |
+| `unmatched_purchase` (owning factor, D-55) | `purchase_ids` |
+| `unmatched_purchase` (supplier, D-55) | `variant: "supplier"` |
 | supplier notice (D-29) | `variant: "supplier"`, `customer`, optional `bucket` (kind is the notified type) |
 | `run_completed` | none (never present together with other alerts) |
 

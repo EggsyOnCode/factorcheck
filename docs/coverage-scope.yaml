@@ -18,3 +18,7 @@ files:
     lane: s1-l1a
   - path: crates/adapters/normalization-yaml/src/lib.rs
     lane: s1-l1a
+  - path: crates/adapters/src-bank/src/lib.rs
+    lane: s1-l1d
+  - path: crates/adapters/src-factorbook/src/lib.rs
+    lane: s1-l1d

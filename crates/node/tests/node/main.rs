@@ -14,12 +14,7 @@ mod fr_rec_03_node_enclave;
 mod fr_reg_01_node;
 mod fr_reg_02_node;
 mod fr_reg_05_node;
-<<<<<<< HEAD
-mod fr_zk_03_node_facts;
-mod fr_src_02_node_source_type;
-=======
 mod fr_src_02_node_source_type;
 mod fr_zk_03_node_facts;
->>>>>>> stage4/l4wire
 mod fr_zk_03_node_verify;
 mod nfr_09_node;

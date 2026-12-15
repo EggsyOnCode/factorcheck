@@ -108,7 +108,10 @@ impl Parser<'_> {
         }
         let digits = &self.text[start..self.pos];
         let unsigned = digits.strip_prefix('-').unwrap_or(digits);
-        if unsigned.is_empty() || (unsigned.len() > 1 && unsigned.starts_with('0')) || digits == "-0" {
+        if unsigned.is_empty()
+            || (unsigned.len() > 1 && unsigned.starts_with('0'))
+            || digits == "-0"
+        {
             return fail("not a canonical integer");
         }
         if let Ok(n) = digits.parse::<u64>() {
@@ -294,7 +297,10 @@ impl<'de> MapAccess<'de> for Members {
         }
     }
 
-    fn next_value_seed<V: de::DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, JsonError> {
+    fn next_value_seed<V: de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, JsonError> {
         match self.value.take() {
             Some(value) => seed.deserialize(value),
             None => fail("value without key"),

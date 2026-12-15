@@ -33,8 +33,12 @@ fn mul(a: i128, b: i128) -> Checked<i128> {
 
 /// `ceil(n / d)` for `n >= 0`, `d > 0`.
 fn div_ceil(n: i128, d: i128) -> Checked<i128> {
-    let q = n.checked_div(d).ok_or(ReconciliationError::Money(MoneyError::DivisionByZero))?;
-    let r = n.checked_rem(d).ok_or(ReconciliationError::Money(MoneyError::DivisionByZero))?;
+    let q = n
+        .checked_div(d)
+        .ok_or(ReconciliationError::Money(MoneyError::DivisionByZero))?;
+    let r = n
+        .checked_rem(d)
+        .ok_or(ReconciliationError::Money(MoneyError::DivisionByZero))?;
     if r > 0 {
         add(q, 1)
     } else {
@@ -138,7 +142,10 @@ fn validate(
             if !purchases.insert(purchase.purchase_id)
                 || purchase.face.currency() != currency
                 || purchase.outstanding.currency() != currency
-                || purchase.receipts.iter().any(|r| r.amount.currency() != currency)
+                || purchase
+                    .receipts
+                    .iter()
+                    .any(|r| r.amount.currency() != currency)
             {
                 return Err(ReconciliationError::InvalidInput);
             }
@@ -154,7 +161,10 @@ fn validate(
             let consistent = tags.contains_key(&invoice.invoice_key)
                 && invoice.paid.currency() == currency
                 && invoice.credited.currency() == currency
-                && invoice.approved.as_ref().is_none_or(|m| m.currency() == currency);
+                && invoice
+                    .approved
+                    .as_ref()
+                    .is_none_or(|m| m.currency() == currency);
             if !consistent {
                 return Err(ReconciliationError::InvalidInput);
             }
@@ -329,7 +339,10 @@ fn check_customer(
         approved_unpaid = add(approved_unpaid, open.max(0))?;
     }
     if outstanding > approved_unpaid {
-        let bucket = bucket_of(ratio_bp(sub(outstanding, approved_unpaid)?, approved_unpaid)?, params)?;
+        let bucket = bucket_of(
+            ratio_bp(sub(outstanding, approved_unpaid)?, approved_unpaid)?,
+            params,
+        )?;
         for &factor in &affected {
             sink.push(
                 factor,
@@ -444,7 +457,9 @@ fn check_customer(
         )?;
     }
     let computed = add(customer.opening, net)?;
-    let diff = sub(computed, customer.closing)?.checked_abs().ok_or_else(overflow)?;
+    let diff = sub(computed, customer.closing)?
+        .checked_abs()
+        .ok_or_else(overflow)?;
     if diff > amount(&params.roll_forward_tolerance) {
         let bucket = bucket_of(ratio_bp(diff, customer.closing)?, params)?;
         for &factor in &affected {
@@ -460,7 +475,10 @@ fn check_customer(
     }
 
     // FR-REC-05: program concentration limit.
-    let allowed = mul(program_outstanding, i128::from(params.concentration_limit.get()))? / 10_000;
+    let allowed = mul(
+        program_outstanding,
+        i128::from(params.concentration_limit.get()),
+    )? / 10_000;
     if outstanding > allowed {
         let bucket = bucket_of(ratio_bp(sub(outstanding, allowed)?, allowed)?, params)?;
         for &factor in &affected {

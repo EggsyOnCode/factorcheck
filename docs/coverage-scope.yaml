@@ -62,3 +62,17 @@ files:
     lane: s2-l2c
   - path: services/operator/src/http.rs
     lane: s2-l2c
+  - path: crates/domain/src/reconciliation/mod.rs
+    lane: s3-l3c
+  - path: crates/domain/src/reconciliation/check.rs
+    lane: s3-l3c
+  - path: crates/domain/src/reconciliation/canon.rs
+    lane: s3-l3c
+  - path: crates/enclave/src/lib.rs
+    lane: s3-l3c
+  - path: crates/enclave/src/json.rs
+    lane: s3-l3c
+  - path: crates/adapters/alertsink/src/lib.rs
+    lane: s3-l3c
+  - path: crates/adapters/simenclave/src/lib.rs
+    lane: s3-l3c

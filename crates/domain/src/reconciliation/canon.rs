@@ -115,7 +115,10 @@ pub(super) fn alert_json(alert: &AlertContent) -> String {
             .put("tag", tag(t))
             .put("leaf_index", leaf_index.get().to_string())
             .put("attempted_at", attempted_at.millis().to_string()),
-        AlertContent::DuplicateSupplier { tag: t, attempted_at } => base
+        AlertContent::DuplicateSupplier {
+            tag: t,
+            attempted_at,
+        } => base
             .text("variant", "supplier")
             .put("tag", tag(t))
             .put("attempted_at", attempted_at.millis().to_string()),
@@ -137,7 +140,10 @@ pub(super) fn alert_json(alert: &AlertContent) -> String {
             .text("customer", &customer.to_hex())
             .put("purchase_ids", purchase_ids(ids))
             .put("bucket", bucket(b)),
-        AlertContent::RollForwardBreak { customer, bucket: b } => base
+        AlertContent::RollForwardBreak {
+            customer,
+            bucket: b,
+        } => base
             .text("customer", &customer.to_hex())
             .put("bucket", bucket(b)),
         AlertContent::EarlyRepayment {

@@ -13,9 +13,9 @@ use factorcheck_domain::reconciliation::{
     evaluate, EvidenceVerification, FactorInput, ResultDigest, RunParams, SupplierInput,
 };
 use factorcheck_domain::shared::{
-    Instant, InvoiceKey, KeyEpoch, Nonce, ParticipantId, RunId, Tag,
-    ATTESTATION_USER_DATA_DOMAIN, ENCLAVE_INTENT_SIGNATURE_DOMAIN, RUN_OUTPUT_SIGNATURE_DOMAIN,
-    SEALED_INPUT_INFO, SEALED_OUTPUT_INFO,
+    Instant, InvoiceKey, KeyEpoch, Nonce, ParticipantId, RunId, Tag, ATTESTATION_USER_DATA_DOMAIN,
+    ENCLAVE_INTENT_SIGNATURE_DOMAIN, RUN_OUTPUT_SIGNATURE_DOMAIN, SEALED_INPUT_INFO,
+    SEALED_OUTPUT_INFO,
 };
 use factorcheck_voprf_threshold::{
     combine_and_finalize, verify_share, Client, ShareEvaluation, VerifiedShare,
@@ -494,10 +494,9 @@ where
                 }
                 let epoch = self.config.key_epoch;
                 let proxy = &self.parts.proxy;
-                let published_key = published
+                let published_key = *published
                     .entry(operator)
-                    .or_insert_with(|| proxy.share_public_key(operator, epoch))
-                    .clone();
+                    .or_insert_with(|| proxy.share_public_key(operator, epoch));
                 let evaluated = published_key
                     .and_then(|pk| proxy.evaluate(intent, operator, wire).map(|e| (pk, e)));
                 match evaluated {
@@ -521,8 +520,9 @@ where
                     _ => EnclaveError::TagDerivation,
                 });
             }
-            let output = combine_and_finalize(input, &blinded.state, &shares, self.config.threshold)
-                .map_err(|_| EnclaveError::TagDerivation)?;
+            let output =
+                combine_and_finalize(input, &blinded.state, &shares, self.config.threshold)
+                    .map_err(|_| EnclaveError::TagDerivation)?;
             let mut value = [0u8; 32];
             value.copy_from_slice(&output[..32]);
             tags.insert(key, Tag::new(value, self.config.key_epoch));

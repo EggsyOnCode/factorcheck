@@ -7,11 +7,19 @@ publish.workspace = true
 
 [dependencies]
 factorcheck-domain = { path = "../domain" }
+factorcheck-ports = { path = "../ports" }
 factorcheck-app = { path = "../app" }
+factorcheck-config = { path = "../config" }
 factorcheck-memstore = { path = "../adapters/memstore" }
+factorcheck-taglog = { path = "../adapters/taglog" }
+factorcheck-membus = { path = "../adapters/membus" }
+factorcheck-alertsink = { path = "../adapters/alertsink" }
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = "3"
+sha2 = "0.10"
+ed25519-dalek = "2"
 
 [dev-dependencies]
 serde_json = "1"
-serde-saphyr = "3"
 regex = "1"
 proptest = "1"

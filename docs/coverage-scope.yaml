@@ -132,3 +132,11 @@ files:
     lane: s4-l4a
   - path: crates/domain/src/participants/mod.rs
     lane: s4-l4a
+  - path: crates/harness/src/scenario.rs
+    lane: s4-l4d
+  - path: crates/harness/src/report.rs
+    lane: s4-l4d
+  - path: crates/harness/src/runner.rs
+    lane: s4-l4d
+  - path: crates/harness/src/doubles.rs
+    lane: s4-l4d

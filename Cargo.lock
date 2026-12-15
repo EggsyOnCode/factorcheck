@@ -618,13 +618,21 @@ dependencies = [
 name = "factorcheck-harness"
 version = "0.0.0"
 dependencies = [
+ "ed25519-dalek",
+ "factorcheck-alertsink",
  "factorcheck-app",
+ "factorcheck-config",
  "factorcheck-domain",
+ "factorcheck-membus",
  "factorcheck-memstore",
+ "factorcheck-ports",
+ "factorcheck-taglog",
  "proptest",
  "regex",
+ "serde",
  "serde-saphyr",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

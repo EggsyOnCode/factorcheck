@@ -524,3 +524,12 @@ Decision: `parse_factor_book_csv`, `parse_receivables_csv`, `parse_factor_book_j
 
 ### D-s1-l1d-5: Error mapping for FR-SRC-10  (PROVISIONAL)
 Decision: structural problems and unparsable values are `Malformed`; version != 1 is `UnsupportedSchemaVersion`; an unknown column or key, a negative amount, a half-filled receipt (the empty field is named), a period ending before it starts, and a bank direction other than in/out are `RejectedField` with the schema field name only. One bad row fails the whole export. No business rule is applied. Consequences: FR-SRC-10; lane L1d.
+
+### D-s2-l2d-1: LogAnchor constructor and check order  (PROVISIONAL)
+Decision: `constructor(address[3] memory operators_)`, stored as immutables and returned by `operators()` in constructor order. `publish` checks, in order: nonce equals latest+1 (`BadNonce`), size greater than latest (`SizeNotIncreasing`), at least 2 signatures (`TooFewSignatures(count, 2)`), then per signature in order: format (length 65, v 27/28, low-s, nonzero recovery, else `BadSignature(index)`), strictly ascending recovered address (`SignersNotAscending`), registry membership (`UnknownSigner`). Consequences: FR-ANC-01, FR-ANC-02, FR-ANC-03.
+
+### D-s2-l2d-2: Deploy script  (PROVISIONAL)
+Decision: `contracts/script/DeployLogAnchor.s.sol` defines `DeployLogAnchor is Script` with `deployTo(address[3])` (reverts `WrongChain` unless chain id is 31337 or 84532; never broadcasts) and `run()` (operators from env OPERATOR_0..2, same chain pin, wraps creation in broadcast). Base Sepolia address stays pending (D-17). Consequences: FR-ANC-04.
+
+### D-s2-l2d-3: Script import shim  (PROVISIONAL)
+Decision: `forge test` (forge 1.2) skips `*.s.sol` files not imported by a non-script file, so `getCode("DeployLogAnchor.s.sol:...")` found no artifact. `contracts/src/DeployLogAnchorImport.sol` imports the script to keep its artifact in the test build. It declares nothing. Consequences: FR-ANC-04 tests.

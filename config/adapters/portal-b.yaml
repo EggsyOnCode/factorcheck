@@ -1,0 +1,18 @@
+# Portal B of the local mock portal (FR-SRC-07): the second portal is added by this file alone.
+adapter: portal-b
+kind: portal_zktls
+host: portal-b.test
+tls: "1.2"
+request:
+  method: GET
+  path: /api/invoices/{customer_invoice_ref}
+fields:
+  customer_invoice_ref: $.invoice_id
+  po_no: $.customer_reference
+  approved_amount: $.amount
+  status: $.status
+  paid_amount: $.amount
+status_map: { pending: Received, approved: Approved, paid: Paid, rejected: Rejected }
+paid_status_reported: false
+redact: ["*"]
+normalization_profile: retailer-a@3

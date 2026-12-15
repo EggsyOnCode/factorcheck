@@ -213,6 +213,7 @@ const CONFIG: &str = "crates/config";
 const ENCLAVE: &str = "crates/enclave";
 const THRESHOLD: &str = "crates/voprf-threshold";
 const HPKE: &str = "hpke";
+const ELLIPTIC_CURVE: &str = "elliptic-curve";
 const TESTKIT: &str = "crates/testkit";
 
 fn is_adapter(dir: &str) -> bool {
@@ -479,9 +480,12 @@ fn transitive_rule(
     } else {
         BTreeSet::new()
     };
+    // D-s3-l3b-12: `hkdf` below `elliptic-curve` (its `ecdh` feature, unified in by tlsn's p256 and k256) is not
+    // a direct use of the crate; it is accepted only when no other path reaches it.
+    let ecdh_only = subtree_only(g, start, &[HPKE, ELLIPTIC_CURVE]);
     for to in reachable_normal(g, start) {
         let dep = &g.pkgs[to];
-        if skipped.contains(&to) {
+        if skipped.contains(&to) || (dep.name == "hkdf" && ecdh_only.contains(&to)) {
             continue;
         }
         if dep.dir.is_none()
@@ -494,12 +498,17 @@ fn transitive_rule(
 
 /// Packages reachable from `start` only through an external `hpke` package (not by any walk that avoids it).
 fn hpke_subtree_only(g: &Graph, start: usize) -> BTreeSet<usize> {
+    subtree_only(g, start, &[HPKE])
+}
+
+/// Packages reachable from `start` only through external packages named in `via`.
+fn subtree_only(g: &Graph, start: usize, via: &[&str]) -> BTreeSet<usize> {
     let mut seen = BTreeSet::from([start]);
     let mut queue = VecDeque::from([start]);
     while let Some(i) = queue.pop_front() {
         for &(to, kind) in &g.pkgs[i].deps {
-            let is_hpke = g.pkgs[to].dir.is_none() && g.pkgs[to].name == HPKE;
-            if kind == Kind::Normal && !is_hpke && seen.insert(to) {
+            let is_via = g.pkgs[to].dir.is_none() && via.contains(&g.pkgs[to].name.as_str());
+            if kind == Kind::Normal && !is_via && seen.insert(to) {
                 queue.push_back(to);
             }
         }

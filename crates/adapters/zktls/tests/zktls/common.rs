@@ -13,7 +13,7 @@ use factorcheck_mock_portal::certs::{Ca, DEFAULT_NAMES};
 use factorcheck_mock_portal::{sample_invoices, Config, Invoice, Server, Tls, TlsMode};
 use factorcheck_ports::source::{CanonicalFact, InvoiceFact, StatusFact};
 use factorcheck_ports::verify::Expectation;
-use factorcheck_zktls::{FactMapping, ProveRequest, Prover, ProverConfig};
+use factorcheck_zktls::{FactMapping, PresentationVerifier, ProveRequest, Prover, ProverConfig};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::OnceLock;
@@ -73,6 +73,52 @@ fn start_portal_with(ca: &Ca, invoices: Vec<Invoice>, mode: TlsMode) -> SocketAd
     let addr = server.addr();
     let _ = Box::leak(Box::new(server));
     addr
+}
+
+/// A second, unrelated CA and a TLS 1.2 portal under it (D-s3-l3b-9): presentations made against this portal
+/// must not verify under a verifier that trusts only `env().ca_pem`.
+pub struct OtherEnv {
+    pub portal12: SocketAddr,
+    pub ca_pem: String,
+}
+
+pub fn other_env() -> &'static OtherEnv {
+    static OTHER: OnceLock<OtherEnv> = OnceLock::new();
+    OTHER.get_or_init(|| {
+        let ca = Ca::generate().expect("other ca");
+        let ca_pem = ca.cert_pem();
+        let portal12 = start_portal_with(&ca, sample_invoices(), TlsMode::Tls12Only);
+        OtherEnv { portal12, ca_pem }
+    })
+}
+
+/// A presentation of INV-1001 from the portal under the other CA. The prover itself trusts both CAs (so the
+/// session succeeds and the prover-side root material is as generous as it can be); the notary signs it with
+/// the shared notary key.
+pub fn p_other() -> &'static P1 {
+    static P: OnceLock<P1> = OnceLock::new();
+    P.get_or_init(|| {
+        let e = env();
+        let o = other_env();
+        let started_ms = now_ms();
+        let prover = Prover::new(ProverConfig {
+            notary_addr: e.notary_addr,
+            trusted_root_pem: format!("{}\n{}", e.ca_pem, o.ca_pem),
+        });
+        let bytes = prover
+            .prove(&request(o.portal12, HOST, "INV-1001", core_fields(), TOKEN))
+            .expect("prove INV-1001 against the other portal");
+        P1 {
+            bytes,
+            started_ms,
+            finished_ms: now_ms(),
+        }
+    })
+}
+
+/// A verifier configured with the test CA that signs the mock portal (the only trust anchor it has).
+pub fn verifier(mapping: FactMapping) -> PresentationVerifier {
+    PresentationVerifier::new(mapping, &env().ca_pem)
 }
 
 /// A further portal signed by the shared CA.

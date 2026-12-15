@@ -16,7 +16,7 @@ fn blob(bytes: &[u8]) -> ProofBlob {
 }
 
 fn verify_with(bytes: &[u8], expect: &Expectation) -> Result<VerifiedFacts, VerifyError> {
-    PresentationVerifier::new(core_mapping()).verify(&blob(bytes), expect)
+    verifier(core_mapping()).verify(&blob(bytes), expect)
 }
 
 fn ok_expectation() -> Expectation {
@@ -190,7 +190,7 @@ fn fr_zk_03_a_proof_claiming_another_method_is_malformed() {
         method: EvidenceMethod::SignedMessage,
         bytes: p1().bytes.clone(),
     };
-    let out = PresentationVerifier::new(core_mapping()).verify(&proof, &ok_expectation());
+    let out = verifier(core_mapping()).verify(&proof, &ok_expectation());
     assert_eq!(out, Err(VerifyError::MalformedProof));
 }
 
@@ -212,5 +212,59 @@ fn fr_zk_03_flipping_a_byte_anywhere_of_the_presentation_fails_verification() {
             "flip at byte {at} of {} verified",
             bytes.len()
         );
+    }
+}
+
+fn blob_of(bytes: &[u8]) -> ProofBlob {
+    blob(bytes)
+}
+
+#[test]
+fn fr_zk_03_presentation_against_portal_under_a_different_ca_is_rejected() {
+    // Same notary key, same host name, fresh session, valid notary signature: the only difference is the CA
+    // of the portal. The verifier trusts only the test CA (D-s3-l3b-9).
+    let other = p_other();
+    let out = verifier(core_mapping()).verify(&blob_of(&other.bytes), &ok_expectation());
+    assert!(
+        out.is_err(),
+        "a portal under an untrusted CA verified: {out:?}"
+    );
+    assert_ne!(
+        out,
+        Err(VerifyError::NotarySignatureInvalid),
+        "the notary signature is valid; the rejection must come from the chain"
+    );
+}
+
+#[test]
+fn fr_zk_03_trust_comes_only_from_the_verifier_roots_not_from_the_prover() {
+    // The prover trusted both CAs and said so in its own configuration; the verifier's own roots decide.
+    let other = p_other();
+    let trusting_other = PresentationVerifier::new(core_mapping(), &other_env().ca_pem);
+    let out = trusting_other
+        .verify(&blob_of(&other.bytes), &ok_expectation())
+        .expect("the same bytes verify once the verifier itself trusts that CA");
+    assert_eq!(out.facts, inv_1001_facts());
+    let both = format!("{}\n{}", env().ca_pem, other_env().ca_pem);
+    assert!(PresentationVerifier::new(core_mapping(), &both)
+        .verify(&blob_of(&other.bytes), &ok_expectation())
+        .is_ok());
+    // And the converse: a verifier that trusts only the other CA rejects the presentation under the test CA.
+    assert!(trusting_other
+        .verify(&blob_of(&p1().bytes), &ok_expectation())
+        .is_err());
+}
+
+#[test]
+fn fr_zk_03_empty_trusted_roots_rejects_all() {
+    let expect = ok_expectation();
+    for roots in ["", "   \n", "not a pem at all"] {
+        let v = PresentationVerifier::new(core_mapping(), roots);
+        for bytes in [&p1().bytes, &p_other().bytes] {
+            assert!(
+                v.verify(&blob_of(bytes), &expect).is_err(),
+                "verifier with roots {roots:?} accepted a presentation"
+            );
+        }
     }
 }

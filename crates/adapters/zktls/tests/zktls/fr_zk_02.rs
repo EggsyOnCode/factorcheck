@@ -5,12 +5,11 @@ use super::common::*;
 use factorcheck_domain::shared::{EvidenceMethod, Instant};
 use factorcheck_ports::error::SourceError;
 use factorcheck_ports::verify::{EvidenceVerifier, ProofBlob};
-use factorcheck_zktls::PresentationVerifier;
 
 #[test]
 fn fr_zk_02_discloses_exactly_the_mapped_fields() {
     let p = p1();
-    let verifier = PresentationVerifier::new(core_mapping());
+    let verifier = verifier(core_mapping());
     let blob = ProofBlob {
         method: EvidenceMethod::ZkTlsPresentation,
         bytes: p.bytes.clone(),

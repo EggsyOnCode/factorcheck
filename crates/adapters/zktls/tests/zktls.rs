@@ -5,7 +5,8 @@
 //!   status_map }` with `facts(&BTreeMap<String,String>) -> Result<Vec<CanonicalFact>, SourceError>`,
 //!   `ProverConfig { notary_addr, trusted_root_pem }`, `ProveRequest { server_name, server_addr, method, path,
 //!   credentials, fields }`, `Prover::{new, prove}`, `inspect(bytes, &Ed25519PublicKey)`, `PresentationInfo`,
-//!   `PresentationVerifier::new(FactMapping)` implementing the frozen `EvidenceVerifier`.
+//!   `PresentationVerifier::new(FactMapping, trusted_roots_pem: &str)` (roots are required, an empty set rejects
+//!   everything, D-s3-l3b-9) implementing the frozen `EvidenceVerifier`.
 //! Needs the notary (`factorcheck_notary`) and the mock portal (`factorcheck_mock_portal`) in-process; sessions
 //! are real MPC-TLS and slow in debug builds, so the shared presentation is produced once per binary.
 

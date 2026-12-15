@@ -139,8 +139,12 @@ pub struct PresentationVerifier {
 }
 
 impl PresentationVerifier {
-    /// Builds a verifier that maps disclosed fields with `mapping`.
-    pub fn new(mapping: FactMapping) -> PresentationVerifier {
+    /// Builds a verifier that maps disclosed fields with `mapping` and trusts only the PEM root certificates
+    /// in `trusted_roots_pem` for the portal's certificate chain (FR-ZK-03, D-s3-l3b-9). The roots are a
+    /// required input with no permissive default: an empty or unparsable set rejects every presentation, and
+    /// nothing in a presentation can select or add a root.
+    pub fn new(mapping: FactMapping, trusted_roots_pem: &str) -> PresentationVerifier {
+        let _ = trusted_roots_pem;
         PresentationVerifier { _mapping: mapping }
     }
 }

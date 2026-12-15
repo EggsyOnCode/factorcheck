@@ -4,7 +4,6 @@
 use super::common::*;
 use factorcheck_domain::shared::{EvidenceMethod, Instant, ProofRef};
 use factorcheck_ports::verify::{EvidenceVerifier, ProofBlob};
-use factorcheck_zktls::PresentationVerifier;
 use sha2::{Digest, Sha256};
 
 fn sha(bytes: &[u8]) -> [u8; 32] {
@@ -16,7 +15,7 @@ fn verified_ref(bytes: &[u8]) -> ProofRef {
         method: EvidenceMethod::ZkTlsPresentation,
         bytes: bytes.to_vec(),
     };
-    PresentationVerifier::new(core_mapping())
+    verifier(core_mapping())
         .verify(
             &blob,
             &expectation(Instant::from_millis(now_ms()), &CORE_NAMES),

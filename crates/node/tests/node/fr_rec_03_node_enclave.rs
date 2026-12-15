@@ -10,7 +10,7 @@
 use crate::common::*;
 use factorcheck_domain::reconciliation::{
     CustomerSection, EvidenceItem, FactorInput, InvoiceEntry, PseudonymSecret, PurchaseEntry,
-    RunPeriod, SupplierInput,
+    ReceiptEntry, RunPeriod, SupplierInput,
 };
 use factorcheck_domain::shared::{
     Date, EvidenceMethod, FactorPseudonym, HexBytes, InvoiceStatus, KeyEpoch, ProgramId,
@@ -24,7 +24,7 @@ use std::path::PathBuf;
 
 const TWO_DAYS_MS: i64 = 2 * 86_400_000;
 
-fn item_of(record: &SourceRecord) -> EvidenceItem {
+pub fn item_of(record: &SourceRecord) -> EvidenceItem {
     EvidenceItem {
         source_id: record.evidence.source_id.clone(),
         source_type: record.evidence.source_type,
@@ -36,7 +36,7 @@ fn item_of(record: &SourceRecord) -> EvidenceItem {
 }
 
 /// The genuine evidence of INV-1001 as the supplier would seal it.
-fn genuine_items() -> Vec<EvidenceItem> {
+pub fn genuine_items() -> Vec<EvidenceItem> {
     evidence_records().iter().map(item_of).collect()
 }
 
@@ -61,13 +61,45 @@ fn seal(
     (sealed.enc.to_vec(), sealed.ciphertext)
 }
 
-/// Runs one reconciliation on `fx` with the supplier's evidence `items` for INV-1001 (approved 20 000 minor
-/// units, unpaid) and one factor purchase of 100 040 outstanding on the same tag, then decrypts the factor's
-/// output. `before_tick` runs after every input is in and before the run is computed. Returns the run state and
+/// What the supplier states about INV-1001 in its sealed entry (D-s4-l4enclavefacts-2). The honest claim equals
+/// what the genuine portal proof proves: approved 125 050 minor units, status Approved, nothing paid.
+pub struct Claim {
+    pub approved: i128,
+    pub status: InvoiceStatus,
+    pub paid: i128,
+    pub paid_date: Option<Date>,
+}
+
+pub fn honest_claim() -> Claim {
+    Claim {
+        approved: APPROVED_MINOR,
+        status: InvoiceStatus::Approved,
+        paid: 0,
+        paid_date: None,
+    }
+}
+
+/// Outstanding amount of factor 1's purchase: more than the proven approved amount, so the I8 over-advance is
+/// raised whenever the invoice is usable and its proven values count.
+pub const OUTSTANDING: i128 = 200_000;
+
+/// Runs one reconciliation on `fx` with the supplier's evidence `items` for INV-1001 and the honest claim and one
+/// factor purchase of 200 000 outstanding on the same tag, then decrypts the factor's output. `before_tick` runs after every input is in and before the run is computed. Returns the run state and
 /// the alert types the factor received.
-fn run_with(
+pub fn run_with(
     fx: &Fixture,
     items: Vec<EvidenceItem>,
+    before_tick: impl Fn(&Fixture),
+) -> (String, Vec<String>) {
+    run_claim(fx, items, &honest_claim(), None, before_tick)
+}
+
+/// `run_with` with the supplier's own claim for the entry and an optional receipt (date, minor units) at factor 1.
+pub fn run_claim(
+    fx: &Fixture,
+    items: Vec<EvidenceItem>,
+    claim: &Claim,
+    receipt: Option<(Date, i128)>,
     before_tick: impl Fn(&Fixture),
 ) -> (String, Vec<String>) {
     let program = ProgramId::from_hex(&fx.program).expect("program");
@@ -110,14 +142,14 @@ fn run_with(
         pseudonym_secret: PseudonymSecret::from_bytes([9u8; 32]),
         customers: vec![CustomerSection {
             customer: evidence_customer(),
-            opening_receivable: usd(20_000),
-            closing_receivable: usd(20_000),
+            opening_receivable: usd(0),
+            closing_receivable: usd(APPROVED_MINOR),
             invoices: vec![InvoiceEntry {
                 invoice_key: invoice_key(),
-                status: InvoiceStatus::Approved,
-                approved: Some(usd(20_000)),
-                paid: usd(0),
-                paid_date: None,
+                status: claim.status,
+                approved: Some(usd(claim.approved)),
+                paid: usd(claim.paid),
+                paid_date: claim.paid_date,
                 credited: usd(0),
                 evidence: items,
             }],
@@ -136,8 +168,15 @@ fn run_with(
             purchase_id: PurchaseId::from_bytes([0x61; 16]),
             tag,
             face: usd(APPROVED_MINOR),
-            outstanding: usd(ADVANCE_MINOR),
-            receipts: Vec::new(),
+            outstanding: usd(OUTSTANDING),
+            receipts: receipt
+                .map(|(date, amount)| {
+                    vec![ReceiptEntry {
+                        date,
+                        amount: usd(amount),
+                    }]
+                })
+                .unwrap_or_default(),
         }],
     );
     let f2_input = factor(&fx.f2, Vec::new());
@@ -214,13 +253,13 @@ fn run_with(
     (state, types)
 }
 
-fn world_with(opts: &Opts) -> Fixture {
+pub fn world_with(opts: &Opts) -> Fixture {
     let mut fx = Fixture::try_start(opts).expect("node starts");
     fx.bootstrap();
     fx
 }
 
-fn assert_over_advance(outcome: &(String, Vec<String>)) {
+pub fn assert_over_advance(outcome: &(String, Vec<String>)) {
     assert_eq!(outcome.0, "published");
     assert!(
         outcome.1.iter().any(|t| t == "over_advance_detected"),
@@ -229,7 +268,7 @@ fn assert_over_advance(outcome: &(String, Vec<String>)) {
     );
 }
 
-fn assert_ignored(outcome: &(String, Vec<String>)) {
+pub fn assert_ignored(outcome: &(String, Vec<String>)) {
     assert_eq!(
         outcome.0, "published",
         "a rejected proof is ignored, the run still completes (FR-REC-03)"
@@ -376,4 +415,98 @@ fn fr_rec_03_node_enclave_route_the_run_survives_one_operator_down_and_fails_clo
     let (state, alerts) = run_with(&fx, genuine_items(), |_| {});
     assert_eq!(state, "failed");
     assert!(alerts.is_empty());
+}
+
+// ---- genuine proofs, misstated entries (D-s4-l4enclavefacts-1, -2) --------------------------------------------
+//
+// The proof is the portal's genuine presentation of INV-1001: approved 125 050, status Approved, a source that
+// reports payment. The enclave must evaluate those proven facts, whatever the sealed entry says.
+
+fn d(day: u8) -> Date {
+    Date::from_ymd(2025, 10, day).expect("date")
+}
+
+fn assert_kind(outcome: &(String, Vec<String>), kind: &str) {
+    assert_eq!(outcome.0, "published");
+    assert!(
+        outcome.1.iter().any(|t| t == kind),
+        "expected {kind}, the factor received {:?}",
+        outcome.1
+    );
+}
+
+#[test]
+fn fr_rec_03_i8_node_enclave_an_inflated_approved_claim_cannot_suppress_over_advance() {
+    let fx = world_with(&Opts::new());
+    assert_over_advance(&run_with(&fx, genuine_items(), |_| {}));
+    let fx = world_with(&Opts::new());
+    let claim = Claim {
+        approved: 10_000_000,
+        ..honest_claim()
+    };
+    let outcome = run_claim(&fx, genuine_items(), &claim, None, |_| {});
+    assert_kind(&outcome, "over_advance_detected");
+}
+
+#[test]
+fn fr_rec_03_i9_node_enclave_a_claimed_payment_the_proof_does_not_show_raises_no_remittance_alert()
+{
+    // proven: nothing paid. The claim says 125 050 paid on 2025-10-02 (Paid): that only lowers the open amount,
+    // so over-advance still shows; the point is that the claimed status is not used either (no break, no flag).
+    let fx = world_with(&Opts::new());
+    let claim = Claim {
+        status: InvoiceStatus::Paid,
+        paid: APPROVED_MINOR,
+        paid_date: Some(d(2)),
+        ..honest_claim()
+    };
+    let outcome = run_claim(&fx, genuine_items(), &claim, None, |_| {});
+    assert_kind(&outcome, "over_advance_detected");
+    assert!(
+        outcome
+            .1
+            .iter()
+            .all(|t| t != "remittance_break_detected" && t != "remittance_unknown"),
+        "a claimed payment the proof does not show raises no remittance alert: {:?}",
+        outcome.1
+    );
+}
+
+#[test]
+fn fr_rec_03_fr_rec_08_node_enclave_a_claimed_payment_cannot_suppress_the_early_repayment_flag() {
+    // The factor already received 5 on a purchase whose invoice the portal shows approved but unpaid.
+    let fx = world_with(&Opts::new());
+    let control = run_claim(
+        &fx,
+        genuine_items(),
+        &honest_claim(),
+        Some((d(15), 5)),
+        |_| {},
+    );
+    assert_kind(&control, "early_repayment_flag");
+    let fx = world_with(&Opts::new());
+    let claim = Claim {
+        status: InvoiceStatus::Paid,
+        paid: APPROVED_MINOR,
+        paid_date: Some(d(2)),
+        ..honest_claim()
+    };
+    let outcome = run_claim(&fx, genuine_items(), &claim, Some((d(15), 5)), |_| {});
+    assert_kind(&outcome, "early_repayment_flag");
+}
+
+#[test]
+fn fr_rec_03_fr_rec_08_node_enclave_a_claimed_not_reported_flag_cannot_suppress_the_early_repayment_flag(
+) {
+    // The portal adapter says paid_status_reported: true (D-47); the supplier's item claims false.
+    let fx = world_with(&Opts::new());
+    let items = genuine_items()
+        .into_iter()
+        .map(|mut i| {
+            i.paid_status_reported = false;
+            i
+        })
+        .collect();
+    let outcome = run_claim(&fx, items, &honest_claim(), Some((d(15), 5)), |_| {});
+    assert_kind(&outcome, "early_repayment_flag");
 }

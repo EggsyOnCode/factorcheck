@@ -5,7 +5,7 @@ use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 use factorcheck_domain::reconciliation::{
     CustomerSection, EvidenceItem, EvidenceVerification, FactorInput, InvoiceEntry,
     PseudonymSecret, PurchaseEntry, ReceiptEntry, ReconciliationError, RunParams, RunPeriod,
-    SupplierInput,
+    SupplierInput, VerifiedEvidence, VerifiedStatus,
 };
 use factorcheck_domain::shared::{
     BasisPoints, CustomerId, CustomerKind, Date, EvidenceGrade, EvidenceMethod, FactorPseudonym,
@@ -240,7 +240,22 @@ impl Opener for TestOnlyOpener {
 
 // ---- evidence verifier ----------------------------------------------------------------------------------
 
-/// Proof `A`, `B`, `C` verify to that grade, anything else fails; records the proofs it was asked about.
+/// Proof bytes the test verifier understands: `<grade>:<customer>:<invoice n>:<approved>`. The verifier proves
+/// that grade together with the facts of an unpaid Approved invoice of that customer (D-s4-l4enclavefacts-1).
+pub fn proof(grade: u8, customer_n: u8, invoice_n: u8, approved: i128) -> Vec<u8> {
+    format!("{}:{customer_n}:{invoice_n}:{approved}", grade as char).into_bytes()
+}
+
+/// `proof(..)` of a Paid invoice: paid in full on 2026-03-`day`.
+pub fn proof_paid(grade: u8, customer_n: u8, invoice_n: u8, approved: i128, day: u8) -> Vec<u8> {
+    format!(
+        "{}:{customer_n}:{invoice_n}:{approved}:paid:{day}",
+        grade as char
+    )
+    .into_bytes()
+}
+
+/// Verifies `proof(..)` bytes and fails every other proof; records the proofs it was asked about.
 #[derive(Clone, Default)]
 pub struct TestVerifier {
     pub calls: Rc<RefCell<Vec<Vec<u8>>>>,
@@ -248,17 +263,54 @@ pub struct TestVerifier {
 }
 
 impl EvidenceVerification for TestVerifier {
-    fn verified_grade(&self, item: &EvidenceItem) -> Result<EvidenceGrade, ReconciliationError> {
+    fn verified_evidence(
+        &self,
+        item: &EvidenceItem,
+    ) -> Result<VerifiedEvidence, ReconciliationError> {
         self.calls.borrow_mut().push(item.proof.as_slice().to_vec());
         if *self.reject_all.borrow() {
             return Err(ReconciliationError::InvalidInput);
         }
-        match item.proof.as_slice() {
-            b"A" => Ok(EvidenceGrade::A),
-            b"B" => Ok(EvidenceGrade::B),
-            b"C" => Ok(EvidenceGrade::C),
-            _ => Err(ReconciliationError::InvalidInput),
-        }
+        let text = std::str::from_utf8(item.proof.as_slice())
+            .map_err(|_| ReconciliationError::InvalidInput)?;
+        let parts: Vec<&str> = text.split(':').collect();
+        let (grade, customer_n, invoice_n, approved, paid_day) = match parts.as_slice() {
+            [g, c, n, a] => (*g, *c, *n, *a, None),
+            [g, c, n, a, "paid", day] => (*g, *c, *n, *a, Some(*day)),
+            _ => return Err(ReconciliationError::InvalidInput),
+        };
+        let grade = match grade {
+            "A" => EvidenceGrade::A,
+            "B" => EvidenceGrade::B,
+            "C" => EvidenceGrade::C,
+            _ => return Err(ReconciliationError::InvalidInput),
+        };
+        let bad = |_| ReconciliationError::InvalidInput;
+        let customer_n: u8 = customer_n.parse().map_err(bad)?;
+        let invoice_n: u8 = invoice_n.parse().map_err(bad)?;
+        let approved = Money::usd(approved.parse().map_err(bad)?).map_err(bad)?;
+        let status = match paid_day {
+            None => VerifiedStatus {
+                status: InvoiceStatus::Approved,
+                paid: Some(Money::usd(0).map_err(bad)?),
+                paid_date: None,
+            },
+            Some(day) => VerifiedStatus {
+                status: InvoiceStatus::Paid,
+                paid: Some(approved),
+                paid_date: Some(Date::from_ymd(2026, 3, day.parse().map_err(bad)?).map_err(bad)?),
+            },
+        };
+        Ok(VerifiedEvidence {
+            grade,
+            captured_at: item.captured_at,
+            customer: CustomerId::new(CustomerKind::Ein, &format!("{customer_n:09}"))
+                .map_err(bad)?,
+            invoice_key: ikey(invoice_n),
+            paid_status_reported: true,
+            approved: Some(approved),
+            status: Some(status),
+        })
     }
 }
 
@@ -460,7 +512,7 @@ pub fn invoice(n: u8, approved: i128) -> InvoiceEntry {
         paid: usd(0),
         paid_date: None,
         credited: usd(0),
-        evidence: vec![evidence(b"A", true)],
+        evidence: vec![evidence(&proof(b'A', n, n, approved), true)],
     }
 }
 

@@ -80,10 +80,11 @@ fn fr_rec_03_every_evidence_item_goes_through_the_verifier() {
     );
     let inv2 = with_evidence(invoice(2, 1000), vec![evidence(b"forged", true)]);
     let s = supplier(vec![section(1, 0, 1000, vec![inv1, inv2])]);
-    let verifier = FakeVerifier::default();
+    let (verifier, s) = honest(&s);
     evaluate(&verifier, &params(), &tags(2), &s, &[], false).expect("evaluate");
     let calls = verifier.calls.borrow();
-    for proof in [b"A".to_vec(), b"B".to_vec(), b"forged".to_vec()] {
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    for proof in [b"A|0".to_vec(), b"B|1".to_vec(), b"forged".to_vec()] {
         assert!(
             calls.contains(&proof),
             "{proof:?} was not verified: {calls:?}"

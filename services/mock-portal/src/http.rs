@@ -3,7 +3,7 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -176,6 +176,39 @@ pub fn handle<S: Read + Write>(stream: &mut S, router: &dyn Fn(&Request) -> Resp
 /// Per-connection function run on its own thread.
 pub type ConnFn = Arc<dyn Fn(TcpStream) + Send + Sync>;
 
+static PROBE: AtomicU32 = AtomicU32::new(0);
+
+/// Port 0 probes a pseudo-random port below the kernel's ephemeral range first (D-s3-l3a-6), so a freshly freed
+/// kernel-chosen port that a test client still holds is not handed to a second service; it falls back to the
+/// kernel's choice. A fixed port binds exactly or fails, after a short retry: a sibling thread that forks a child
+/// keeps a just-closed listening socket of this process alive until its exec.
+fn bind(port: u16) -> std::io::Result<TcpListener> {
+    if port != 0 {
+        let mut attempt = 0;
+        loop {
+            match TcpListener::bind(("127.0.0.1", port)) {
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && attempt < 20 => {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                other => return other,
+            }
+        }
+    }
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    for _ in 0..64 {
+        let n = PROBE.fetch_add(1, Ordering::SeqCst);
+        let candidate = 20_000 + (seed ^ n.wrapping_mul(2_654_435_761)) % 12_000;
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", candidate as u16)) {
+            return Ok(listener);
+        }
+    }
+    TcpListener::bind(("127.0.0.1", 0))
+}
+
 /// An accept loop on 127.0.0.1. Dropping it stops the loop and closes the port.
 pub struct Listener {
     addr: SocketAddr,
@@ -186,7 +219,7 @@ pub struct Listener {
 impl Listener {
     /// Binds 127.0.0.1:`port` (0 picks a free port); `Err` if the port is taken.
     pub fn start(port: u16, conn: ConnFn) -> std::io::Result<Listener> {
-        let listener = TcpListener::bind(("127.0.0.1", port))?;
+        let listener = bind(port)?;
         let addr = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
@@ -222,6 +255,14 @@ impl Drop for Listener {
         let _ = TcpStream::connect(self.addr);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
+        }
+        // A sibling thread that forks keeps the closed listening socket alive until its child execs; wait until
+        // the port really refuses connections, so that "after shutdown the port refuses" holds on return.
+        for _ in 0..200 {
+            if TcpStream::connect_timeout(&self.addr, Duration::from_millis(50)).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 }

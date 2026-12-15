@@ -627,3 +627,8 @@ Consequences: none beyond the lane.
 Context: four mock services need the same small std HTTP/1.1 server and the lane owns only its service paths.
 Decision: the core lives in `services/mock-portal/src/http.rs` (public module `http`) and the other three mock crates include that file with `#[path]`, so no new crate or dependency edge is added. Binaries are one-line wrappers around `run` functions in the libraries. Sample portal invoice INV-1002 is `paid`, 980.00 USD, PO-78, same due date and remit_to as INV-1001. The 405 and 404 bodies are JSON (`method_not_allowed`, `not_found`); a 405 on a portal invoice route is answered before authentication.
 Consequences: none beyond the lane.
+
+### D-s3-l3a-6: Port binding robustness under parallel tests  (PROVISIONAL)
+Context: contract tests take a free port from the kernel (`bind(0)`, drop, rebind) while sibling test threads fork and start services on port 0. A forking sibling keeps the just-closed listening socket alive until exec, so about one run in five failed with "address in use"; and a service on a kernel-ephemeral port can be hit by a client whose source port equals it (TCP self-connect), so a connect after shutdown "succeeded".
+Decision: `Listener::start` with port 0 first tries pseudo-random ports in 20000..32000 (below the default ephemeral range) and falls back to the kernel's choice. A nonzero port retries `AddrInUse` for up to 200 ms and then fails loudly. Dropping a listener waits (bounded, 1 s) until the port refuses connections.
+Consequences: none beyond the lane; tests unchanged.

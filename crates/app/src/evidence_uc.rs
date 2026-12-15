@@ -3,18 +3,18 @@
 use crate::app::App;
 use crate::codec::request_hash;
 use crate::commands::IngestSourceRecords;
-use crate::core::{participant, program, require_member, Spec};
+use crate::core::{locked, participant, program, require_member, Spec};
 use crate::hashing::{derive, sha256};
 use crate::views::EvidenceView;
 use factorcheck_domain::events::Event;
 use factorcheck_domain::evidence::{EvidenceRecord, EvidenceState};
 use factorcheck_domain::receivables::{derive_invoice_key, CustomerFact, Invoice};
 use factorcheck_domain::shared::{
-    EvidenceGrade, EvidenceId, EvidenceRef, EvidenceRejection, FreshnessLimit, Instant, InvoiceKey,
-    ParticipantId, ProgramId,
+    EvidenceGrade, EvidenceId, EvidenceMethod, EvidenceRef, EvidenceRejection, FreshnessLimit,
+    Instant, InvoiceKey, ParticipantId, ProgramId, SourceId, SourceType,
 };
 use factorcheck_ports::{
-    AppError, CanonicalFact, Expectation, ProofBlob, Tx, UnitOfWork, VerifyError,
+    AppError, CanonicalFact, Expectation, ProofBlob, Tx, UnitOfWork, VerifiedFacts, VerifyError,
 };
 use std::collections::BTreeMap;
 
@@ -28,6 +28,34 @@ fn rejection_of(error: VerifyError) -> EvidenceRejection {
         VerifyError::FieldsMismatch => EvidenceRejection::FieldsMismatch,
         VerifyError::UnsupportedTls => EvidenceRejection::UnsupportedTls,
         _ => EvidenceRejection::MalformedProof,
+    }
+}
+
+/// How far the stamps of D-s4-l4a-11 may push an invoice capture time past the source instant.
+const STAMP_WINDOW_MS: i64 = 8;
+
+/// The evidence id of a proof in a program: evidence is bound to the program it was ingested into.
+pub(crate) fn evidence_id(
+    program: &ProgramId,
+    proof_ref: &factorcheck_domain::shared::ProofRef,
+) -> EvidenceId {
+    EvidenceId::from_bytes(derive::<16>(
+        "evidence",
+        &[program.as_bytes(), proof_ref.as_bytes()],
+    ))
+}
+
+/// FR-ZK-03: a submitted fact must be one of the facts the proof discloses; otherwise it is refused, never
+/// silently corrected. `None` (the proof did not verify) leaves nothing to compare; nothing is applied then.
+fn require_proven(
+    proven: Option<&[CanonicalFact]>,
+    submitted: &CanonicalFact,
+) -> Result<(), AppError> {
+    match proven {
+        Some(facts) if !facts.contains(submitted) => {
+            Err(AppError::Verify(VerifyError::FieldsMismatch))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -74,29 +102,33 @@ impl<U: UnitOfWork> App<U> {
                 }
                 let mut batch = Batch::default();
                 let mut created = BTreeMap::new();
+                // Facts each proof of this ingest proved, read-only; `None` when it did not verify.
+                let mut proven: BTreeMap<EvidenceId, Option<Vec<CanonicalFact>>> = BTreeMap::new();
                 let mut ids = Vec::with_capacity(cmd.records.len());
                 for record in &cmd.records {
-                    let id = EvidenceId::from_bytes(derive::<16>(
-                        "evidence",
-                        &[
-                            cmd.program_id.as_bytes(),
-                            record.evidence.proof_ref.as_bytes(),
-                        ],
-                    ));
+                    let id = evidence_id(&cmd.program_id, &record.evidence.proof_ref);
                     ids.push(id);
                     if let Some(shared) = created.get(&id) {
                         // FR-INV-01: a second record of one shared proof still applies its own fact.
-                        self.apply_fact(
-                            tx,
-                            &cmd.program_id,
-                            shared,
-                            &record.fact,
-                            now,
-                            &mut batch,
-                        )?;
+                        match proven.get(&id) {
+                            Some(facts) => require_proven(facts.as_deref(), &record.fact)?,
+                            None => self.apply_fact(
+                                tx,
+                                &cmd.program_id,
+                                shared,
+                                &record.fact,
+                                now,
+                                &mut batch,
+                            )?,
+                        }
                         continue;
                     }
-                    if tx.evidence().load(&id)?.is_some() {
+                    if let Some(stored) = tx.evidence().load(&id)? {
+                        // FR-ZK-03: a lying re-ingest of a stored proof is refused as well; nothing changes.
+                        if stored.method() != EvidenceMethod::Unverified {
+                            let facts = self.read_facts(&stored, now)?;
+                            require_proven(facts.as_deref(), &record.fact)?;
+                        }
                         continue;
                     }
                     let stored = self.deps.proofs.put(&record.raw)?;
@@ -104,26 +136,51 @@ impl<U: UnitOfWork> App<U> {
                         return Err(AppError::Port(factorcheck_ports::PortError::Integrity));
                     }
                     let draft = &record.evidence;
+                    let mut captured_at = draft.captured_at;
+                    let carries_proof = draft.method != EvidenceMethod::Unverified;
+                    if carries_proof {
+                        // I1, FR-ZK-03: the proof, not the request, says what is true and when.
+                        let verified = self.run_verifier(
+                            draft.method,
+                            record.raw.as_slice(),
+                            &draft.source_id,
+                            draft.source_type,
+                            now,
+                        )?;
+                        match verified {
+                            Ok(found) => {
+                                require_proven(Some(&found.facts), &record.fact)?;
+                                captured_at = found.captured_at;
+                                proven.insert(id, Some(found.facts));
+                            }
+                            Err(_) => {
+                                proven.insert(id, None);
+                            }
+                        }
+                    }
                     let evidence = EvidenceRecord::ingest(
                         id,
                         draft.source_id.clone(),
                         draft.source_type,
                         draft.method,
-                        draft.captured_at,
+                        captured_at,
                         draft.proof_ref,
                     );
                     tx.evidence().save(&evidence, 0)?;
                     fx.evidence.push(id);
+                    fx.evidence_programs.push((id, cmd.program_id));
                     let evidence_ref = evidence.evidence_ref();
                     created.insert(id, evidence_ref);
-                    self.apply_fact(
-                        tx,
-                        &cmd.program_id,
-                        &evidence_ref,
-                        &record.fact,
-                        now,
-                        &mut batch,
-                    )?;
+                    if !carries_proof {
+                        self.apply_fact(
+                            tx,
+                            &cmd.program_id,
+                            &evidence_ref,
+                            &record.fact,
+                            now,
+                            &mut batch,
+                        )?;
+                    }
                 }
                 for invoice in batch.invoices.values() {
                     tx.invoices().save(invoice, invoice.version())?;
@@ -198,7 +255,15 @@ impl<U: UnitOfWork> App<U> {
         let raw = evidence.captured_at.millis();
         if let std::collections::btree_map::Entry::Vacant(slot) = batch.invoices.entry(key) {
             let invoice = match tx.invoices().load(program_id, &key)? {
-                Some(existing) => existing,
+                Some(existing) => {
+                    // Facts of other evidence from the same source instant are applied after the stored ones
+                    // (D-s4-l4facts-3), within the millisecond stamps of D-s4-l4a-11.
+                    let stored = existing.snapshot().captured_at.millis();
+                    if stored >= raw && stored - raw <= STAMP_WINDOW_MS {
+                        batch.applied.insert(key, (raw, stored));
+                    }
+                    existing
+                }
                 None if evidence.grade >= EvidenceGrade::B => {
                     let opening = EvidenceRef {
                         captured_at: Instant::from_millis(raw.saturating_sub(1)),
@@ -229,10 +294,67 @@ impl<U: UnitOfWork> App<U> {
         Ok(())
     }
 
-    /// Verifies one stored record against its proof through the `EvidenceVerifier` port and records the
-    /// outcome on the record. `Ok(Err(e))` is a failed verification (the record is then Rejected).
+    /// Runs the verifier over proof bytes. `Ok(Err(e))` is a failed verification. The verified facts must be of
+    /// the claimed method and of the very bytes verified (FR-ZK-05).
+    fn run_verifier(
+        &self,
+        method: EvidenceMethod,
+        bytes: &[u8],
+        source_id: &SourceId,
+        source_type: SourceType,
+        now: Instant,
+    ) -> Result<Result<VerifiedFacts, VerifyError>, AppError> {
+        let proof = ProofBlob {
+            method,
+            bytes: bytes.to_vec(),
+        };
+        let expect = Expectation {
+            source_id: source_id.clone(),
+            source_type,
+            expected_host: None,
+            expected_fields: Vec::new(),
+            notary_key: None,
+            signer_key: None,
+            now,
+            freshness: self.freshness()?,
+        };
+        Ok(match self.deps.verifier.verify(&proof, &expect) {
+            Ok(found) if found.method != method || *found.proof_ref.as_bytes() != sha256(bytes) => {
+                Err(VerifyError::MalformedProof)
+            }
+            other => other,
+        })
+    }
+
+    /// Verifies a stored record read-only and returns the facts its proof discloses, `None` when it fails.
+    fn read_facts(
+        &self,
+        record: &EvidenceRecord,
+        now: Instant,
+    ) -> Result<Option<Vec<CanonicalFact>>, AppError> {
+        let bytes = self
+            .deps
+            .proofs
+            .get(record.proof_ref())?
+            .ok_or(AppError::NotFound)?;
+        let verified = self.run_verifier(
+            record.method(),
+            bytes.as_slice(),
+            record.source_id(),
+            record.source_type(),
+            now,
+        )?;
+        Ok(verified.ok().map(|found| found.facts))
+    }
+
+    /// Verifies one stored record against its proof through the `EvidenceVerifier` port, records the outcome on
+    /// the record and, for a verified proof-carrying record, applies the facts the proof discloses to the
+    /// invoices (FR-ZK-03, FR-INV-01, I1: facts come from the verified proof, never from the request).
+    /// `Ok(Err(e))` is a failed verification (the record is then Rejected and nothing is applied).
     pub(crate) fn verify_record(
         &self,
+        tx: &mut dyn Tx,
+        program_id: Option<ProgramId>,
         record: &mut EvidenceRecord,
         now: Instant,
         events: &mut Vec<Event>,
@@ -242,26 +364,44 @@ impl<U: UnitOfWork> App<U> {
             .proofs
             .get(record.proof_ref())?
             .ok_or(AppError::NotFound)?;
-        let proof = ProofBlob {
-            method: record.method(),
-            bytes: bytes.as_slice().to_vec(),
+        let carries_proof = record.method() != EvidenceMethod::Unverified;
+        let program_id = match (carries_proof, program_id) {
+            (true, None) => return Err(AppError::NotFound),
+            (_, program_id) => program_id,
         };
-        let expect = Expectation {
-            source_id: record.source_id().clone(),
-            source_type: record.source_type(),
-            expected_host: None,
-            expected_fields: Vec::new(),
-            notary_key: None,
-            signer_key: None,
-            now,
-            freshness: self.freshness()?,
-        };
-        match self.deps.verifier.verify(&proof, &expect) {
-            Ok(_facts) => {
+        let verified = self
+            .run_verifier(
+                record.method(),
+                bytes.as_slice(),
+                record.source_id(),
+                record.source_type(),
+                now,
+            )?
+            .and_then(|found| {
+                // The stored capture time is the proven one; a record whose time differs is refused.
+                if carries_proof && found.captured_at != record.captured_at() {
+                    Err(VerifyError::FieldsMismatch)
+                } else {
+                    Ok(found)
+                }
+            });
+        match (verified, program_id) {
+            (Ok(found), program_id) => {
                 events.extend(record.mark_verified(now)?);
+                if let (true, Some(program_id)) = (carries_proof, program_id) {
+                    let evidence = record.evidence_ref();
+                    let mut batch = Batch::default();
+                    for fact in &found.facts {
+                        self.apply_fact(tx, &program_id, &evidence, fact, now, &mut batch)?;
+                    }
+                    for invoice in batch.invoices.values() {
+                        tx.invoices().save(invoice, invoice.version())?;
+                    }
+                    events.extend(batch.events);
+                }
                 Ok(Ok(()))
             }
-            Err(error) => {
+            (Err(error), _) => {
                 events.extend(record.mark_rejected(rejection_of(error), now)?);
                 Ok(Err(error))
             }
@@ -302,10 +442,14 @@ impl<U: UnitOfWork> App<U> {
         id: EvidenceId,
         as_party: ParticipantId,
     ) -> Result<EvidenceView, AppError> {
+        let program = locked(&self.runtime.index)?
+            .evidence_program
+            .get(&id)
+            .copied();
         let spec = Spec {
             event: "factorcheck.verify",
             request_id: None,
-            program: None,
+            program,
             batch: false,
         };
         self.transact(
@@ -317,9 +461,27 @@ impl<U: UnitOfWork> App<U> {
                 let mut events = Vec::new();
                 let mut failure = None;
                 if record.state() == EvidenceState::Pending {
-                    failure = self.verify_record(&mut record, now, &mut events)?.err();
+                    failure = self
+                        .verify_record(tx, program, &mut record, now, &mut events)?
+                        .err();
                     tx.evidence().save(&record, record.version())?;
                     self.emit(tx, events)?;
+                }
+                if record.state() == EvidenceState::Rejected {
+                    // A rejected record keeps answering with the reason its proof fails for.
+                    let bytes = self
+                        .deps
+                        .proofs
+                        .get(record.proof_ref())?
+                        .ok_or(AppError::NotFound)?;
+                    let again = self.run_verifier(
+                        record.method(),
+                        bytes.as_slice(),
+                        record.source_id(),
+                        record.source_type(),
+                        now,
+                    )?;
+                    failure = Some(again.err().unwrap_or(VerifyError::FieldsMismatch));
                 }
                 match failure {
                     Some(error) => Ok(Err(AppError::Verify(error))),

@@ -43,6 +43,8 @@ pub(crate) struct Effects {
     pub programs: Vec<ProgramId>,
     pub runs: Vec<RunId>,
     pub evidence: Vec<EvidenceId>,
+    /// Program each new evidence record was ingested into (D-s4-l4facts-2).
+    pub evidence_programs: Vec<(EvidenceId, ProgramId)>,
     pub submissions: Vec<(RunId, ParticipantId)>,
     pub purchases: Vec<(PurchaseId, ProgramId)>,
 }
@@ -77,6 +79,7 @@ pub(crate) struct Index {
     pub programs: BTreeSet<ProgramId>,
     pub runs: BTreeSet<RunId>,
     pub evidence: BTreeSet<EvidenceId>,
+    pub evidence_program: BTreeMap<EvidenceId, ProgramId>,
     pub submitted: BTreeMap<RunId, BTreeSet<ParticipantId>>,
     pub purchases: BTreeMap<PurchaseId, ProgramId>,
 }
@@ -282,6 +285,7 @@ impl<U: UnitOfWork> App<U> {
             index.programs.extend(fx.programs);
             index.runs.extend(fx.runs);
             index.evidence.extend(fx.evidence);
+            index.evidence_program.extend(fx.evidence_programs);
             index.purchases.extend(fx.purchases);
             for (run, participant) in fx.submissions {
                 index.submitted.entry(run).or_default().insert(participant);

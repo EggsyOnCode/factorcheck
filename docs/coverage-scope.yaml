@@ -204,3 +204,5 @@ files:
     lane: s4-l4node
   - path: bin/factorcheck/src/main.rs
     lane: s4-l4node
+  - path: crates/node/src/node.rs
+    lane: s4-l4nodetests

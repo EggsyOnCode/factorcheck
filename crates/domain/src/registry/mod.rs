@@ -105,7 +105,7 @@ impl Registration {
 
 /// TagLog aggregate: one per program (SRS 3.2). It holds the registration index needed to enforce I4; the
 /// leaves and the tree live in the `TagLogStore` adapter. State is rebuilt with [`TagLog::replay`] from the
-/// stored leaves (PROVISIONAL D-S0b-6 adds `TagLogStore::head` and `root_at` so the app can detect drift).
+/// stored leaves (PROVISIONAL D-49.3 adds `TagLogStore::head` and `root_at` so the app can detect drift).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagLog {
     program_id: ProgramId,

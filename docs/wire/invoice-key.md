@@ -1,13 +1,12 @@
-# Invoice-key derivation (frozen shape, layout PENDING)
+# Invoice-key derivation (frozen shape, layout D-36)
 
 Spec: FR-INV-03, FR-INV-04, I1; D-02, D-31. Rust: `derive_invoice_key` in
 `crates/domain/src/receivables/mod.rs`.
 
-> PENDING D-36 (owner decision, labelled by the orchestrator; `docs/decisions.md` already has a D-36 entry from
-> lane S0a, so numbers will be reassigned at merge): the exact preimage layout. Proposed and written below as
-> the SRS-literal layout. The S0c key-derivation vectors depend on it.
+> Confirmed by the user as D-36 (SRS-literal layout; no length prefixes) and D-48 (control characters rejected,
+> so the layout is injective). The S0c vectors depend on it.
 
-## Proposed layout (SRS-literal)
+## Layout (D-36)
 
 ```text
 invoice_key = SHA-256( "factorcheck/v1"
@@ -28,13 +27,11 @@ invoice_key = SHA-256( "factorcheck/v1"
 - The supplier's own invoice number is never an input (FR-INV-04).
 - The function is pure (FR-INV-03): same inputs, same 32 bytes.
 
-## Open point for the owner (part of D-36)
+## Injectivity (D-48)
 
-The layout has no length prefixes, so two different field pairs can collide if a normalized field may contain
-`0x1f`. Proposal: `CustomerInvoiceRef::new` and `PoNumber::new` reject any string containing a control
-character below `0x20` (including `0x1f`), which makes the layout injective. If the owner prefers length
-prefixes instead, the layout changes and the vectors with it. Until answered, lane L1a implements the proposal
-above including the control-character rejection.
+The layout has no length prefixes, so `CustomerInvoiceRef::new` and `PoNumber::new` reject any string containing a
+control character below `0x20` (including `0x1f`). Normalization is ASCII-only (D-48): `trim` and `uppercase`
+affect ASCII bytes only.
 
 ## Use
 

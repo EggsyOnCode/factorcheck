@@ -126,7 +126,7 @@ string_enum! {
 }
 
 string_enum! {
-    /// Leaf type of the tag log (FR-REG-07). The wire byte values are PENDING D-37 (docs/wire/leaf.md).
+    /// Leaf type of the tag log (FR-REG-07). The wire byte values are D-37 (docs/wire/leaf.md).
     pub enum LeafType {
         /// A registration (FR-REG-07).
         Register => "register",

@@ -23,7 +23,7 @@ Validation (all failures are load errors, FR-INV-02, D-02):
 - `args` is absent or empty for every op except `regex_replace`, which requires exactly two strings.
 - `customer_id` and `version` are required; `transforms` may be empty.
 
-Semantics (PROVISIONAL D-S0b-16; the S0c vectors follow these):
+Semantics (PROVISIONAL D-48; the S0c vectors follow these):
 
 | `op` | Effect on a string |
 | --- | --- |
@@ -36,4 +36,4 @@ Semantics (PROVISIONAL D-S0b-16; the S0c vectors follow these):
 A result that is empty fails with `receivables.invalid_normalized_reference`. The same profile applies to the
 PO number and the customer invoice reference. Profile versions are pinned per customer in the program
 (`Program::profile_versions`) and shared by all participants. The `regex` crate is not in the domain allowlist:
-see PROVISIONAL D-S0b-2 (lane L1a stops on it).
+see PROVISIONAL D-40 (lane L1a stops on it).

@@ -3,7 +3,7 @@
 //! Depends on `factorcheck-domain` only (plus `thiserror`). Nothing here has behaviour except `code()`
 //! tables and accessors, which are data. A lane may add items but may not change a frozen signature,
 //! variant list or error code. DTOs carry no serde derives (ports may not take more dependencies than
-//! `thiserror`); wire forms are specified in `docs/wire/` and mapped by adapters (PROVISIONAL D-S0b-3).
+//! `thiserror`); wire forms are specified in `docs/wire/` and mapped by adapters (PROVISIONAL D-46).
 //!
 //! `Clock` adapters (`crates/adapters/clock`, D-33): add `impl Clock for SystemClock` and
 //! `impl Clock for FakeClock` returning `Instant::from_millis(self.now_millis())` and a dependency on this

@@ -72,7 +72,7 @@ string_enum! {
         StripLeadingZeros => "strip_leading_zeros",
         /// Remove separators `- _ . / space` (D-02).
         RemoveSeparators => "remove_separators",
-        /// Regex replace; Rust `regex` dialect, no look-around (D-02). See PROVISIONAL D-S0b-2: the `regex`
+        /// Regex replace; Rust `regex` dialect, no look-around (D-02). See PROVISIONAL D-40: the `regex`
         /// crate is outside the domain allowlist.
         RegexReplace => "regex_replace",
     }
@@ -168,14 +168,14 @@ impl NormalizationProfile {
 /// Pure invoice-key derivation (FR-INV-03, FR-INV-04):
 /// `SHA-256("factorcheck/v1" || customer_id || 0x1f || norm(po) || 0x1f || norm(ref))` with `customer_id`
 /// as `CustomerId::preimage_bytes` (D-02, D-31). The supplier's own invoice number is not an input
-/// (FR-INV-04). Byte layout is PENDING D-36 in `docs/wire/invoice-key.md`; this signature is independent of
+/// (FR-INV-04). Byte layout is D-36 in `docs/wire/invoice-key.md`; this signature is independent of
 /// it.
 pub fn derive_invoice_key(
     _customer: &CustomerId,
     _normalized_po: &NormalizedRef,
     _normalized_ref: &NormalizedRef,
 ) -> InvoiceKey {
-    todo!("L1a: FR-INV-03 (PENDING D-36)")
+    todo!("L1a: FR-INV-03 (D-36)")
 }
 
 /// One customer-side fact to apply to an Invoice (SRS 3.2 ApplyCustomerFact; FR-INV-05; D-02).

@@ -22,11 +22,11 @@ pub trait TagLogStore {
     /// Leaves from `from` inclusive to `to` exclusive, in order.
     fn leaves(&self, from: LeafIndex, to: LeafIndex) -> Result<Vec<Leaf>, PortError>;
 
-    /// Current size and root. PROVISIONAL D-S0b-6: added beyond SRS 7.2 so the application can rebuild
+    /// Current size and root. PROVISIONAL D-49.3: added beyond SRS 7.2 so the application can rebuild
     /// the `TagLog` index and anchor without scanning.
     fn head(&self) -> Result<(TreeSize, MerkleRoot), PortError>;
 
-    /// Root at an earlier size. PROVISIONAL D-S0b-6: needed to verify inclusion and consistency proofs
+    /// Root at an earlier size. PROVISIONAL D-49.3: needed to verify inclusion and consistency proofs
     /// against the root a client trusts (FR-REG-08).
     fn root_at(&self, size: TreeSize) -> Result<MerkleRoot, PortError>;
 }
@@ -58,7 +58,7 @@ pub struct SignedAnchor {
     pub root: MerkleRoot,
     /// Latest nonce plus one per program (D-09).
     pub nonce: u64,
-    /// At least two signatures, ordered by ascending signer address (PROVISIONAL D-S0b-9).
+    /// At least two signatures, ordered by ascending signer address (PROVISIONAL D-49.6).
     pub signatures: Vec<AnchorSignature>,
 }
 

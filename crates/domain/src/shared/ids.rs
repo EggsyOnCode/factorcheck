@@ -2,7 +2,7 @@
 //!
 //! All identifiers are opaque fixed-size byte strings with a lowercase hex wire form. They are never random:
 //! the application derives them deterministically from the command that creates the aggregate (NFR-02,
-//! NFR-07), see PROVISIONAL D-S0b-4 and `docs/wire/encoding.md` (identifier derivation).
+//! NFR-07), see PROVISIONAL D-49.2 and `docs/wire/encoding.md` (identifier derivation).
 
 fixed_bytes! {
     /// Program identifier; 32 bytes so it is also the `bytes32 programId` of the LogAnchor contract

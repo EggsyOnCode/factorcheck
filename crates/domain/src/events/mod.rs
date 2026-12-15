@@ -3,7 +3,7 @@
 //! Events are past-tense records with an event ID, aggregate ID, occurrence instant and payload. They are
 //! returned by aggregate methods and by the application, written to the outbox inside the unit of work and
 //! delivered after commit, in order, at least once (D-14); a domain method never dispatches. Identifiers
-//! are derived deterministically (PROVISIONAL D-S0b-4, NFR-02).
+//! are derived deterministically (PROVISIONAL D-49.2, NFR-02).
 
 use crate::shared::{CustomerPseudonym, RejectReason};
 use crate::shared::{
@@ -53,7 +53,7 @@ impl Event {
         _occurred_at: Instant,
         _payload: EventPayload,
     ) -> Event {
-        todo!("L1a: SRS 3.4 (NFR-02, D-S0b-4)")
+        todo!("L1a: SRS 3.4 (NFR-02, D-49.2)")
     }
 
     /// Event identifier.

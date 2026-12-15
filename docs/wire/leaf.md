@@ -2,19 +2,16 @@
 
 Spec: FR-REG-07, FR-REG-08, I4, I6; D-04, D-07, D-31. Rust: `Leaf` in `crates/domain/src/shared/log.rs`.
 
-> PENDING D-37 (owner decision, labelled by the orchestrator; `docs/decisions.md` already uses D-36 for an S0a
-> entry, so numbers will be reassigned at merge): byte order and type values. Proposed and written below as
-> big-endian, `0x01` register, `0x02` release. Until the user confirms, the S0c vectors and lane L2b must treat
-> these two choices as provisional; everything else in this file is settled by D-07.
+> Byte order and type values are confirmed as D-37: big-endian, `0x01` register, `0x02` release.
 
 ## Wire form (109 bytes)
 
 | Offset | Size | Field | Encoding |
 | --- | --- | --- | --- |
 | 0 | 32 | `tag` | VOPRF output bytes |
-| 32 | 4 | `epoch` | `u32`, big-endian (PENDING D-37) |
-| 36 | 1 | `type` | `0x01` register, `0x02` release (PENDING D-37) |
-| 37 | 8 | `ref_index` | `u64`, big-endian (PENDING D-37); 0 for a register leaf (D-07); for a release, the leaf index of the register leaf it releases |
+| 32 | 4 | `epoch` | `u32`, big-endian (D-37) |
+| 36 | 1 | `type` | `0x01` register, `0x02` release (D-37) |
+| 37 | 8 | `ref_index` | `u64`, big-endian (D-37); 0 for a register leaf (D-07); for a release, the leaf index of the register leaf it releases |
 | 45 | 64 | `sig` | ed25519 signature |
 
 No amounts, dates or identities appear in a leaf (FR-REG-07).

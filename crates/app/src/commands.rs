@@ -1,7 +1,7 @@
 //! Command DTOs (SRS 7.1; D-14). Every command carries an `idempotency_key` (SRS 7.1, NFR-07, FR-API-03)
 //! and the authenticated `actor` (NFR-09: a factor acts only on its own purchases; the HTTP adapter fills
 //! `actor` from `X-FactorCheck-Participant` after verifying the signature, the CLI from its key file;
-//! PROVISIONAL D-S0b-11). Fields are public: these are plain data, validated by the use case.
+//! PROVISIONAL D-49.8). Fields are public: these are plain data, validated by the use case.
 
 use factorcheck_domain::financing::CloseReason;
 use factorcheck_domain::reconciliation::RunPeriod;
@@ -25,7 +25,7 @@ pub struct CreateProgram {
 }
 
 /// Registers a participant and optionally adds it to a program (`ProgramService::register_participant`,
-/// FR-API-01, D-07). The `ParticipantId` is derived from `signing_key` (PROVISIONAL D-S0b-4), so the
+/// FR-API-01, D-07). The `ParticipantId` is derived from `signing_key` (PROVISIONAL D-49.2), so the
 /// request is self-authenticating.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisterParticipant {
@@ -111,7 +111,7 @@ pub struct ClosePurchase {
 /// Opens a registration intent (`RegistryService::open_intent`, FR-REG-05, D-07). The factor client signs
 /// the intent (ed25519 is outside the app's allowed dependencies); the use case validates ownership,
 /// purchase state and `expiry <= now + 10 min`, records it for quota accounting and returns the token
-/// (PROVISIONAL D-S0b-12).
+/// (PROVISIONAL D-49.9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenRegistrationIntent {
     /// Idempotency key.
@@ -157,7 +157,7 @@ pub struct ScheduleRun {
 }
 
 /// Submits a participant's sealed input to a run (`ReconciliationService::submit_input`, FR-REC-01,
-/// D-10). Addition beyond SRS 7.1 required by FR-API-01 "reconciliation run" (PROVISIONAL D-S0b-11).
+/// D-10). Addition beyond SRS 7.1 required by FR-API-01 "reconciliation run" (PROVISIONAL D-49.8).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubmitSealedInput {
     /// Idempotency key.

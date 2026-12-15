@@ -8,7 +8,7 @@ use super::{
 
 /// One leaf of the public tag log (FR-REG-07). Contains only tag, key epoch (inside the tag), leaf type,
 /// the referenced leaf index for releases and the registering factor's signature; never amounts, dates or
-/// identities. Wire form and leaf hash: `docs/wire/leaf.md` (byte layout PENDING D-37).
+/// identities. Wire form and leaf hash: `docs/wire/leaf.md` (byte layout D-37).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Leaf {
     tag: Tag,
@@ -48,14 +48,14 @@ impl Leaf {
         &self.signature
     }
 
-    /// Canonical binary wire form (`docs/wire/leaf.md`, PENDING D-37 byte layout).
+    /// Canonical binary wire form (`docs/wire/leaf.md`, D-37 byte layout).
     pub fn to_wire_bytes(&self) -> Vec<u8> {
-        todo!("L2b: FR-REG-07 (PENDING D-37)")
+        todo!("L2b: FR-REG-07 (D-37)")
     }
 
     /// Parses the canonical binary wire form.
     pub fn from_wire_bytes(_bytes: &[u8]) -> Result<Leaf, DomainError> {
-        todo!("L2b: FR-REG-07 (PENDING D-37)")
+        todo!("L2b: FR-REG-07 (D-37)")
     }
 
     /// The bytes the factor signs: `LEAF_SIGNATURE_DOMAIN` followed by the fields before the signature

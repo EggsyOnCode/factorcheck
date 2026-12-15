@@ -24,10 +24,10 @@ pub const SEALED_INPUT_INFO: &str = "factorcheck/sealed-input/v1";
 /// Key under which the per-program HMAC for `CustomerPseudonym` is domain-separated (SRS 3.3, D-01).
 pub const CUSTOMER_PSEUDONYM_DOMAIN: &str = "factorcheck/pseudonym/customer/v1";
 
-/// Prefix for deterministic identifier derivation (PROVISIONAL D-S0b-4; NFR-02, NFR-07).
+/// Prefix for deterministic identifier derivation (PROVISIONAL D-49.2; NFR-02, NFR-07).
 pub const ID_DERIVATION_DOMAIN: &str = "factorcheck/id/v1";
 
-/// Prefix for deterministic event identifier derivation (PROVISIONAL D-S0b-4; NFR-02).
+/// Prefix for deterministic event identifier derivation (PROVISIONAL D-49.2; NFR-02).
 pub const EVENT_ID_DOMAIN: &str = "factorcheck/event-id/v1";
 
 /// Prefix of the message the enclave's attestation user data signs or hashes (FR-ENC-03, FR-REC-02).

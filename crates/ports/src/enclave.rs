@@ -74,7 +74,7 @@ pub struct SignedRecipientOutput {
 }
 
 /// All outputs of a run (SRS 7.2 `SignedRunOutput`): one signed output per recipient, so a factor never
-/// sees another factor's section (I7, FR-REC-06). PROVISIONAL D-S0b-10 fixes this shape for the SRS's
+/// sees another factor's section (I7, FR-REC-06). PROVISIONAL D-49.7 fixes this shape for the SRS's
 /// single return value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedRunOutput {

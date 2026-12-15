@@ -156,7 +156,7 @@ pub struct ActivationInputs {
 /// The invoice key is in clear here: it travels point to point to that factor only (D-06).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offer {
-    /// Identifier of the purchase the offer creates (derived by the app, D-S0b-4).
+    /// Identifier of the purchase the offer creates (derived by the app, D-49.2).
     pub purchase_id: PurchaseId,
     /// Program the offer belongs to.
     pub program_id: ProgramId,

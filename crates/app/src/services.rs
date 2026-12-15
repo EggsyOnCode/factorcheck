@@ -2,7 +2,7 @@
 //! the HTTP adapter, the CLI, the scenario harness and the scheduler.
 //!
 //! The method set and signatures follow SRS 7.1 literally. Two kinds of deviation are PROVISIONAL
-//! (D-S0b-11): read methods take `as_party` where NFR-09 and I7 require the caller's identity, and methods
+//! (D-49.8): read methods take `as_party` where NFR-09 and I7 require the caller's identity, and methods
 //! are added where FR-API-01 lists an operation that SRS 7.1 has no method for.
 
 use crate::commands::{

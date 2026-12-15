@@ -148,7 +148,7 @@ clients may match on. `message` is human-readable and never contains keys, refer
 The HTTP adapter maps `AppError::code()` to a status with this table. A code that is not in the table is a
 bug: the adapter returns 500 `port.internal`. D-12 fixed statuses: ErrDuplicate 409, ErrStaleEvidence 422,
 ErrAmountMismatch 422, ErrUnsupportedTls 422, ErrConflict 409, ErrInvalidTransition 409, authentication 401,
-authorization 403. All other statuses are PROVISIONAL (D-S0b-18).
+authorization 403. All other statuses are PROVISIONAL (D-49.14).
 
 | Code | HTTP | Meaning |
 | --- | --- | --- |

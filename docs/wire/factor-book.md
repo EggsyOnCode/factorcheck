@@ -8,7 +8,7 @@ Schema version 1. Columns, in this order:
 | Column | Type | Meaning |
 | --- | --- | --- |
 | `purchase_id` | hex, 32 characters | `PurchaseId` |
-| `invoice_key_ref` | hex, 64 characters | `InvoiceKey` of the purchase (PROVISIONAL D-S0b-8) |
+| `invoice_key_ref` | hex, 64 characters | `InvoiceKey` of the purchase (PROVISIONAL D-49.5) |
 | `face_minor` | decimal integer | face amount in minor units, non-negative |
 | `outstanding_minor` | decimal integer | outstanding amount in minor units, non-negative |
 | `receipt_date` | `YYYY-MM-DD` or empty | receipt date; empty when the row has no receipt |

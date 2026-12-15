@@ -103,7 +103,7 @@ fixed_bytes! {
 
 impl CustomerPseudonym {
     /// `HMAC-SHA256(program_secret, CUSTOMER_PSEUDONYM_DOMAIN || customer.preimage_bytes())` truncated to
-    /// 16 bytes (D-01; PROVISIONAL D-S0b-5 fixes the construction). HMAC is built from `sha2` in the
+    /// 16 bytes (D-01; PROVISIONAL D-41 fixes the construction). HMAC is built from `sha2` in the
     /// domain because the `hmac` crate is outside the domain allowlist (archtest rule 1).
     pub fn derive(_program_secret: &[u8; 32], _customer: &CustomerId) -> CustomerPseudonym {
         todo!("L1a: SRS 3.3 CustomerPseudonym (D-01)")
@@ -128,7 +128,7 @@ impl KeyEpoch {
 
 /// The VOPRF output over an invoice key (a pseudorandom 32 bytes) plus its key epoch (SRS 3.3). Log output
 /// shows only a truncated prefix (NFR-05), so `Debug` prints the first 4 bytes and the epoch
-/// (PROVISIONAL D-S0b-5).
+/// (PROVISIONAL D-41).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Tag {
     value: [u8; 32],

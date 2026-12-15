@@ -4,7 +4,7 @@ Spec: FR-REG-05, FR-REG-06, I5; D-07, D-12. Rust: `IntentToken` in `crates/ports
 
 ## Canonical encoding
 
-Fixed-width binary, integers big-endian (same convention as the leaf, PENDING D-37):
+Fixed-width binary, integers big-endian (same convention as the leaf, D-37):
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ Total 56 bytes. The signature is ed25519 by the factor's program pseudonym key o
   operator receives the request, and not in the past (FR-REG-05).
 - The `nonce` is fresh per intent. An operator remembers (factor, nonce) until expiry. A repeat with the same
   blinded element returns the same evaluation and counts once; the same nonce with a different blinded element
-  is rejected with `port.intent_rejected` (PROVISIONAL D-S0b-14).
+  is rejected with `port.intent_rejected` (PROVISIONAL D-49.11).
 - Quota (FR-REG-06, D-07): sliding 1-hour in-memory window per operator, per factor, default 1 000 units
   (`rate_limit` config). Each accepted evaluation counts one unit; an intent that expires without an append
   counts one unit, evaluated lazily. Exhausted quota: `port.rate_limited`. Operators log counts, never inputs.

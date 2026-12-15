@@ -2,7 +2,7 @@
 
 Spec: FR-SCN-01 to FR-SCN-04, FR-BL-05, FR-BL-06, SRS 9.4; D-13, D-21, D-28. Machine-readable forms:
 `scenario.schema.json` and `report.schema.json` (JSON Schema draft 2020-12; the YAML scenario is validated as
-its JSON equivalent). The Rust DTO of D-13 lives in `crates/harness` (PROVISIONAL D-S0b-3: ports and app take
+its JSON equivalent). The Rust DTO of D-13 lives in `crates/harness` (PROVISIONAL D-46: ports and app take
 no serde). Harness lane: L4d. Files: `testdata/scenarios/<id>.yaml` with the golden `<id>.report.json` beside it.
 
 ## 1. Scenario file
@@ -53,7 +53,7 @@ Each entry: `at` (UTC instant `YYYY-MM-DDTHH:MM:SSZ`, driven against the fake cl
 file order and `at` is non-decreasing), `actor` (`supplier`, a factor handle, a customer handle,
 `operator-1` to `operator-3`, or `system`), `action`, `args` (object). Optional members: `id` (string handle for
 later entries to reference) and `expect` (`{ok: true}` or `{error: "<code>"}` with a code from `docs/api.md`),
-PROVISIONAL D-S0b-19.
+PROVISIONAL D-49.15.
 
 | `action` | `args` | Use case |
 | --- | --- | --- |

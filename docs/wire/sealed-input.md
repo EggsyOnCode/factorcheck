@@ -29,7 +29,7 @@ and requires a decision before lane L3c (D-34); this file freezes the parameters
 Canonical JSON (`docs/wire/canonical-json.md`) of `FactorInput` (kind `factor_book`) or `SupplierInput` (kind
 `supplier_facts`), field names as in `crates/domain/src/reconciliation/mod.rs`, encodings as in
 `docs/wire/encoding.md`. A factor sends only its own book (NFR-05). `InvoiceEntry.verified_grade` must be
-absent; any value is ignored. `SupplierInput.pseudonym_secret` is hex32 (PROVISIONAL D-S0b-7).
+absent; any value is ignored. `SupplierInput.pseudonym_secret` is hex32 (PROVISIONAL D-49.4).
 Lists: `purchases` ascending by `purchase_id`; `customers` ascending by `customer`; `invoices` ascending by
 `invoice_key`; `evidence` ascending by `proof` hash.
 
@@ -48,4 +48,4 @@ The enclave then joins factor purchases to customer facts on the tag.
   `{"hpke_public_key": hex32, "kind": "simulated", "signature": hex64, "signing_public_key": hex32}` where
   `signature` is ed25519 by `signing_public_key` over
   `"factorcheck/attestation/v1" || hpke_public_key || signing_public_key`. Verifiers reject it unless
-  `accept_simulated_enclave` is configured (I11). PROVISIONAL D-S0b-15.
+  `accept_simulated_enclave` is configured (I11). PROVISIONAL D-49.12.

@@ -31,7 +31,7 @@ Each field in `hashStruct` is encoded as a 32-byte word (`uint32`, `uint64` big-
 
 Each operator has a separate secp256k1 anchor key (D-09). A signature is 65 bytes `r || s || v` (`v` 27 or 28,
 low-`s` enforced). The `signatures` array is ordered by strictly ascending recovered signer address
-(PROVISIONAL D-S0b-9), which rejects duplicate signers without a set lookup; fewer than 2 valid signatures from
+(PROVISIONAL D-49.6), which rejects duplicate signers without a set lookup; fewer than 2 valid signatures from
 the three operator addresses reverts. `SignedAnchor.signatures` carries the same order.
 
 ## Chains (D-17)

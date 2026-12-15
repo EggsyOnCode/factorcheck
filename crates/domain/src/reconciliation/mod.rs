@@ -283,7 +283,7 @@ pub struct SupplierInput {
     pub participant: ParticipantId,
     /// Period covered.
     pub period: RunPeriod,
-    /// Per-program secret for `CustomerPseudonym::derive` (PROVISIONAL D-S0b-7).
+    /// Per-program secret for `CustomerPseudonym::derive` (PROVISIONAL D-49.4).
     pub pseudonym_secret: [u8; 32],
     /// Customers with their facts.
     pub customers: Vec<CustomerSection>,

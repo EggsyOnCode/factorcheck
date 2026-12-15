@@ -20,7 +20,7 @@ plaintext and canonical JSON (`docs/wire/canonical-json.md`).
 There are no floating-point numbers anywhere (NFR-03). Integers are written in decimal without leading zeros,
 sign `+`, exponent or fraction.
 
-## Identifier derivation (PROVISIONAL D-S0b-4)
+## Identifier derivation (PROVISIONAL D-49.2)
 
 Identifiers are never random (NFR-02, NFR-07). The application derives them as the first N bytes of
 `SHA-256(ID_DERIVATION_DOMAIN || kind || 0x00 || inputs)` where `ID_DERIVATION_DOMAIN` is `factorcheck/id/v1`,
@@ -66,6 +66,6 @@ All are in `crates/domain/src/shared/constants.rs`; changing one changes every v
 | `ATTESTATION_USER_DATA_DOMAIN` | `factorcheck/attestation/v1` | attestation user data (FR-REC-02) |
 | `ANCHOR_EIP712_NAME`, `ANCHOR_EIP712_VERSION` | `FactorCheck LogAnchor`, `1` | EIP-712 domain (D-09) |
 
-Customer pseudonym (PROVISIONAL D-S0b-5): `HMAC-SHA256(key = program_secret (32 bytes),
+Customer pseudonym (PROVISIONAL D-41): `HMAC-SHA256(key = program_secret (32 bytes),
 message = CUSTOMER_PSEUDONYM_DOMAIN || customer_id preimage (10 bytes)))` truncated to the first 16 bytes. The
 program secret is created at program setup and held by the supplier node and the enclave only.

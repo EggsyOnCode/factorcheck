@@ -150,7 +150,7 @@ pub struct BankFlow {
 pub struct FactorBookRow {
     /// Purchase identifier.
     pub purchase_id: PurchaseId,
-    /// Invoice key reference (hex of the invoice key; PROVISIONAL D-S0b-8).
+    /// Invoice key reference (hex of the invoice key; PROVISIONAL D-49.5).
     pub invoice_key_ref: InvoiceKey,
     /// Face amount.
     pub face: Money,

@@ -41,6 +41,6 @@ Rules:
 - `{customer_invoice_ref}` in `path` is the only template variable; the request carries no other templating.
 - The customer identity of the records comes from the referenced normalization profile's `customer_id`.
 - The notary endpoint, notary public key and credentials are process configuration of the `zktls` adapter, not
-  part of this file (credentials and cookies are never disclosed, FR-ZK-02; PROVISIONAL D-S0b-17).
+  part of this file (credentials and cookies are never disclosed, FR-ZK-02; PROVISIONAL D-49.13).
 - The same schema family is extended by `kind: cxml_network` and `kind: ubl_ap` in lanes L1c and L3b by a
   decision; Stage 0 freezes `portal_zktls` only.

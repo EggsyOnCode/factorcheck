@@ -309,3 +309,105 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn fr_scn_03_money_against_bad_invoices_sums_funded_diverted_and_diluted_advances() {
+    // inv-1 (F4, advance 80000) and inv-2 (F3, advance 40000) are funded; inv-3 (clean, 16000) is funded
+    // too and must not count; inv-4 is rejected on an inflated face and never funded.
+    let v = report("st05-bad-money");
+    let d = strategy(&v, "D_factorcheck");
+    assert_eq!(d["money_advanced_against_bad_invoices_minor"], "120000");
+    assert_eq!(d["frauds"]["F3"]["injected"], 1);
+    assert_eq!(d["frauds"]["F4"]["injected"], 1);
+}
+
+#[test]
+fn fr_scn_03_money_before_detection_counts_undetected_funded_bad_advances() {
+    // F3 and F4 stay undetected in this lane, so every funded bad advance was advanced before detection.
+    let v = report("st05-bad-money");
+    let d = strategy(&v, "D_factorcheck");
+    assert_eq!(d["money_advanced_before_detection_minor"], "120000");
+}
+
+#[test]
+fn fr_scn_03_second_funded_purchase_rule_leaves_the_first_double_sale_advance_out() {
+    // st02: the first purchase is funded (80000) and legitimate; the second registration is rejected, so no
+    // bad money was advanced.
+    let v = report("st02-double-sale");
+    let d = strategy(&v, "D_factorcheck");
+    assert_eq!(d["money_advanced_against_bad_invoices_minor"], "0");
+    assert_eq!(d["money_advanced_before_detection_minor"], "0");
+}
+
+#[test]
+fn fr_scn_03_errored_offer_on_a_clean_invoice_is_a_false_positive() {
+    let v = report("st05-bad-money");
+    let d = strategy(&v, "D_factorcheck");
+    assert_eq!(d["false_positives"], 1);
+    assert_eq!(v["timeline"][7]["code"], "financing.amount_mismatch");
+}
+
+#[test]
+fn fr_scn_03_errored_register_on_a_clean_invoice_is_a_false_positive() {
+    let v = report("st06-clean-register-error");
+    let d = strategy(&v, "D_factorcheck");
+    assert_eq!(d["false_positives"], 1);
+    assert_eq!(d["money_advanced_against_bad_invoices_minor"], "0");
+    assert_eq!(v["timeline"][4]["code"], "registry.duplicate_registration");
+}
+
+#[test]
+fn fr_scn_03_errors_on_fraud_subjects_are_not_false_positives() {
+    for name in ["st02-double-sale", "st03-inflated-invoice"] {
+        let v = report(name);
+        let d = strategy(&v, "D_factorcheck");
+        assert_eq!(d["false_positives"], 0, "{name}");
+    }
+}
+
+#[test]
+fn fr_scn_03_data_exposed_counts_keys_amounts_and_identities_per_party() {
+    let v = report("st05-bad-money");
+    let e = &strategy(&v, "D_factorcheck")["data_exposed"];
+    // supplier: 4 invoices, 2 factors offered to
+    assert_eq!(e["supplier"]["invoice_keys"], 4);
+    assert_eq!(e["supplier"]["amounts"], 4);
+    assert_eq!(e["supplier"]["identities"], 2);
+    // factor-a: three own offers; factor-b: one (rejected) own offer; neither learns an identity
+    assert_eq!(e["factor-a"]["invoice_keys"], 3);
+    assert_eq!(e["factor-a"]["amounts"], 3);
+    assert_eq!(e["factor-a"]["identities"], 0);
+    assert_eq!(e["factor-b"]["invoice_keys"], 1);
+    assert_eq!(e["factor-b"]["amounts"], 1);
+    assert_eq!(e["factor-b"]["identities"], 0);
+    for blind in ["operator", "log"] {
+        for field in ["invoice_keys", "amounts", "identities"] {
+            assert_eq!(e[blind][field], 0, "{blind} {field}");
+        }
+    }
+}
+
+#[test]
+fn fr_scn_03_money_strings_are_plain_decimal_digits() {
+    for name in ["st05-bad-money", "st06-clean-register-error"] {
+        let v = report(name);
+        let d = strategy(&v, "D_factorcheck");
+        for field in [
+            "money_advanced_against_bad_invoices_minor",
+            "money_advanced_before_detection_minor",
+        ] {
+            let s = d[field].as_str().expect("string");
+            assert!(
+                !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()),
+                "{s}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fr_scn_03_new_scenarios_validate_against_the_report_schema() {
+    for name in ["st05-bad-money", "st06-clean-register-error"] {
+        assert_valid(&run_yaml(&scenario_yaml(name)).expect("run"));
+    }
+}

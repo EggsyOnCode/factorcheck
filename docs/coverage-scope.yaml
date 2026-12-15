@@ -132,3 +132,13 @@ files:
     lane: s4-l4a
   - path: crates/domain/src/participants/mod.rs
     lane: s4-l4a
+  - path: crates/adapters/http/src/lib.rs
+    lane: s4-l4b
+  - path: crates/adapters/http/src/auth.rs
+    lane: s4-l4b
+  - path: crates/adapters/http/src/dispatch.rs
+    lane: s4-l4b
+  - path: crates/adapters/http/src/errors.rs
+    lane: s4-l4b
+  - path: crates/adapters/http/src/routes.rs
+    lane: s4-l4b

@@ -138,3 +138,103 @@ fn nfr_02_make_determinism_runs_the_determinism_gate_test() {
     let out = dry("determinism");
     assert!(out.contains("nfr_02_determinism_gate"), "{out}");
 }
+
+// ---- NFR-15 / D-23: the coverage step must never be skipped silently (pipefail + `grep -q` SIGPIPE bug) ----
+//
+// The real Makefile is copied into a sandbox with fixture domain/app sources and a fake `cargo` first on PATH.
+// The fake records its arguments in `cargo.log`, exits 1 for `llvm-cov` and 0 for everything else. `make ci`
+// is run to completion in the sandbox; only the recorded calls and the printed messages are asserted, so the
+// test does not depend on how the later steps (forge, archtest, trace) behave in the sandbox.
+
+struct Sandbox {
+    dir: std::path::PathBuf,
+}
+
+impl Sandbox {
+    fn new(tag: &str, domain_src: &str) -> Sandbox {
+        let dir = scratch_dir(&format!("covgate-{tag}"));
+        fs::copy(workspace_root().join("Makefile"), dir.join("Makefile")).unwrap();
+        for d in [
+            "crates/domain/src",
+            "crates/app/src",
+            "contracts/test",
+            "bin",
+        ] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        fs::write(dir.join("crates/domain/src/lib.rs"), domain_src).unwrap();
+        fs::write(dir.join("crates/app/src/lib.rs"), "").unwrap();
+        fs::create_dir_all(dir.join("fakebin")).unwrap();
+        let fake = dir.join("fakebin/cargo");
+        fs::write(
+            &fake,
+            "#!/bin/sh\necho \"$@\" >> \"$FAKE_CARGO_LOG\"\ncase \"$*\" in *llvm-cov*) exit 1;; esac\nexit 0\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        Sandbox { dir }
+    }
+
+    /// Runs `make ci`; returns (exit_ok, make output, recorded cargo invocations).
+    fn make_ci(&self) -> (bool, String, String) {
+        let log = self.dir.join("cargo.log");
+        let path = format!(
+            "{}:{}",
+            self.dir.join("fakebin").display(),
+            std::env::var("PATH").unwrap()
+        );
+        let out = std::process::Command::new("make")
+            .arg("ci")
+            .current_dir(&self.dir)
+            .env("PATH", path)
+            .env("FAKE_CARGO_LOG", &log)
+            .output()
+            .expect("run make");
+        let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.push_str(&String::from_utf8_lossy(&out.stderr));
+        (
+            out.status.success(),
+            text,
+            fs::read_to_string(&log).unwrap_or_default(),
+        )
+    }
+}
+
+#[test]
+fn nfr_15_coverage_gate_runs_llvm_cov_when_domain_contains_code() {
+    // ~250 KB of real code lines: far above the pipe buffer, so an early-exiting `grep -q` is guaranteed to
+    // make `cat` die of SIGPIPE under `set -o pipefail`.
+    let mut src = String::from("// fixture domain crate\n");
+    for i in 0..10_000 {
+        src.push_str(&format!("pub const FIXTURE_{i:05}: u32 = {i};\n"));
+    }
+    let sb = Sandbox::new("code", &src);
+    let (ok, out, log) = sb.make_ci();
+    assert!(
+        log.lines().any(|l| l.contains("llvm-cov") && l.contains("--fail-under-lines 90")),
+        "coverage gate was skipped although crates/domain holds code (cargo calls: {log:?}); make output:\n{out}"
+    );
+    assert!(
+        !ok,
+        "fake llvm-cov exits 1, so `make ci` must fail, but it exited 0:\n{out}"
+    );
+    assert!(
+        !out.contains("no code yet"),
+        "must not claim the crates are empty:\n{out}"
+    );
+}
+
+#[test]
+fn nfr_15_coverage_gate_says_so_and_passes_when_domain_and_app_hold_only_comments() {
+    let sb = Sandbox::new("empty", "// only comments\n\n   // and blank lines\n\n");
+    let (_ok, out, log) = sb.make_ci();
+    assert!(
+        out.contains("no code yet"),
+        "explicit no-code message missing:\n{out}"
+    );
+    assert!(
+        !log.contains("llvm-cov"),
+        "llvm-cov must not run on code-free crates: {log:?}"
+    );
+}

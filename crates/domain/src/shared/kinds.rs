@@ -118,8 +118,13 @@ impl InvoiceStatus {
     /// [`PaymentState::Paid`], Unknown gives [`PaymentState::Unknown`], everything else `NotPaid`.
     /// D-47: when the source does not report payment (`paid_status_reported` is false, for example cXML,
     /// FR-SRC-04) a status that would give `NotPaid` gives `Unknown` instead.
-    pub fn payment_state(self, _paid_status_reported: bool) -> PaymentState {
-        todo!("L3c: FR-REC-07 (D-11)")
+    pub fn payment_state(self, paid_status_reported: bool) -> PaymentState {
+        match self {
+            InvoiceStatus::Paid | InvoiceStatus::PartiallyPaid => PaymentState::Paid,
+            InvoiceStatus::Unknown => PaymentState::Unknown,
+            _ if paid_status_reported => PaymentState::NotPaid,
+            _ => PaymentState::Unknown,
+        }
     }
 }
 

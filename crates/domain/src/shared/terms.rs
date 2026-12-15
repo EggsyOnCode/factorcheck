@@ -147,8 +147,19 @@ pub struct RatioBucket {
 impl RatioBucket {
     /// Classifies a ratio in basis points against the configured inclusive upper bounds
     /// (`disclosure_buckets_bp`, strictly increasing, D-10). The last bucket has no upper bound.
-    pub fn classify(_ratio_bp: u128, _bounds_bp: &[u16]) -> Result<RatioBucket, DomainError> {
-        todo!("L3c: FR-REC-06 (D-01, D-10)")
+    pub fn classify(ratio_bp: u128, bounds_bp: &[u16]) -> Result<RatioBucket, DomainError> {
+        if bounds_bp.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(DomainError::InvalidValue);
+        }
+        let exceeded = bounds_bp
+            .iter()
+            .filter(|bound| ratio_bp > u128::from(**bound))
+            .count();
+        let index = u8::try_from(exceeded).map_err(|_| DomainError::InvalidValue)?;
+        Ok(RatioBucket {
+            index,
+            upper_inclusive_bp: bounds_bp.get(exceeded).copied(),
+        })
     }
 
     /// Zero-based bucket index.

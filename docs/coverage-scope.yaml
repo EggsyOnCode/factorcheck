@@ -90,3 +90,19 @@ files:
     lane: s3-l3d
   - path: crates/adapters/enclave-host/src/attestation/simulated.rs
     lane: s3-l3d
+  - path: crates/domain/src/reconciliation/mod.rs
+    lane: s3-l3c
+  - path: crates/domain/src/reconciliation/check.rs
+    lane: s3-l3c
+  - path: crates/domain/src/reconciliation/canon.rs
+    lane: s3-l3c
+  - path: crates/enclave/src/lib.rs
+    lane: s3-l3c
+  - path: crates/enclave/src/json.rs
+    lane: s3-l3c
+  - path: crates/adapters/alertsink/src/lib.rs
+    lane: s3-l3c
+  - path: crates/adapters/simenclave/src/lib.rs
+    lane: s3-l3c
+  - path: crates/enclave/src/hpke_suite.rs
+    lane: s3-l3chpke

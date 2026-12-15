@@ -6,7 +6,10 @@
 //! (`docs/wire/sealed-input.md`); the signed unit of an output is the canonical JSON of [`RunOutput`]
 //! (`docs/wire/canonical-json.md`).
 
-use crate::events::Event;
+mod canon;
+mod check;
+
+use crate::events::{AggregateId, Event, EventPayload, ReconciliationPublished};
 use crate::shared::{
     AlertId, BasisPoints, CustomerId, CustomerPseudonym, Date, DomainError, EvidenceGrade,
     EvidenceMethod, FactorPseudonym, HexBytes, InclusionProof, Instant, InvoiceKey, InvoiceStatus,
@@ -14,6 +17,7 @@ use crate::shared::{
     SourceId, SourceType, Tag, TreeSize,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 /// Reconciliation errors.
@@ -109,12 +113,21 @@ pub struct ReconciliationRun {
 impl ReconciliationRun {
     /// New run in `Scheduled` (SRS 5.2).
     pub fn schedule(
-        _id: RunId,
-        _program_id: ProgramId,
-        _period: RunPeriod,
+        id: RunId,
+        program_id: ProgramId,
+        period: RunPeriod,
         _now: Instant,
     ) -> ReconciliationRun {
-        todo!("L3c: SRS 5.2")
+        ReconciliationRun {
+            id,
+            program_id,
+            period,
+            state: RunState::Scheduled,
+            result_digest: None,
+            simulated: false,
+            failure: None,
+            version: 0,
+        }
     }
 
     /// Run identifier.
@@ -159,27 +172,56 @@ impl ReconciliationRun {
 
     /// Scheduled to Collecting at period end.
     pub fn start_collecting(&mut self, _now: Instant) -> Result<(), ReconciliationError> {
-        todo!("L3c: SRS 5.2")
+        self.transition(RunState::Scheduled, RunState::Collecting)
     }
 
     /// Collecting to Computing when all inputs or the deadline arrive.
     pub fn start_computing(&mut self, _now: Instant) -> Result<(), ReconciliationError> {
-        todo!("L3c: SRS 5.2")
+        self.transition(RunState::Collecting, RunState::Computing)
     }
 
     /// Computing to Published with the result digest; raises `ReconciliationPublished`.
     pub fn publish(
         &mut self,
-        _digest: ResultDigest,
-        _simulated: bool,
-        _now: Instant,
+        digest: ResultDigest,
+        simulated: bool,
+        now: Instant,
     ) -> Result<Vec<Event>, ReconciliationError> {
-        todo!("L3c: SRS 5.2, FR-REC-06, FR-REC-10")
+        self.transition(RunState::Computing, RunState::Published)?;
+        self.result_digest = Some(digest);
+        self.simulated = simulated;
+        let payload = EventPayload::ReconciliationPublished(ReconciliationPublished {
+            run_id: self.id,
+            program_id: self.program_id,
+            result_digest: *digest.as_bytes(),
+            simulated,
+        });
+        Ok(vec![Event::new(
+            AggregateId::Run(self.id),
+            self.version,
+            now,
+            payload,
+        )])
     }
 
     /// Any non-terminal state to Failed.
-    pub fn fail(&mut self, _reason: RunFailure, _now: Instant) -> Result<(), ReconciliationError> {
-        todo!("L3c: SRS 5.2")
+    pub fn fail(&mut self, reason: RunFailure, _now: Instant) -> Result<(), ReconciliationError> {
+        match self.state {
+            RunState::Scheduled | RunState::Collecting | RunState::Computing => {
+                self.state = RunState::Failed;
+                self.failure = Some(reason);
+                Ok(())
+            }
+            RunState::Published | RunState::Failed => Err(ReconciliationError::InvalidTransition),
+        }
+    }
+
+    fn transition(&mut self, from: RunState, to: RunState) -> Result<(), ReconciliationError> {
+        if self.state != from {
+            return Err(ReconciliationError::InvalidTransition);
+        }
+        self.state = to;
+        Ok(())
     }
 }
 
@@ -489,14 +531,22 @@ impl Alert {
     /// Raises an alert for one recipient. `counterparty_alert` links the two alerts of one duplicate
     /// (D-04 (a) and (b)) so mutual consent can be evaluated.
     pub fn raise(
-        _id: AlertId,
-        _program_id: ProgramId,
-        _recipient: ParticipantId,
-        _content: AlertContent,
-        _counterparty_alert: Option<AlertId>,
-        _now: Instant,
+        id: AlertId,
+        program_id: ProgramId,
+        recipient: ParticipantId,
+        content: AlertContent,
+        counterparty_alert: Option<AlertId>,
+        now: Instant,
     ) -> Alert {
-        todo!("L3c: FR-ALR-01, FR-ALR-02")
+        Alert {
+            id,
+            program_id,
+            recipient,
+            content,
+            raised_at: now,
+            counterparty_alert,
+            consented: Vec::new(),
+        }
     }
 
     /// Alert identifier.
@@ -535,8 +585,12 @@ impl Alert {
     }
 
     /// `ConsentToDisclose{alert_id}` from `by`; only the recipient may consent (D-10).
-    pub fn consent(&mut self, _by: &ParticipantId) -> Result<(), ReconciliationError> {
-        todo!("L3c: FR-ALR-01 (D-10)")
+    pub fn consent(&mut self, by: &ParticipantId) -> Result<(), ReconciliationError> {
+        if by != &self.recipient || self.consented.contains(by) {
+            return Err(ReconciliationError::ConsentNotAllowed);
+        }
+        self.consented.push(*by);
+        Ok(())
     }
 }
 
@@ -561,12 +615,12 @@ pub struct RunOutput {
 impl RunOutput {
     /// Canonical JSON bytes (D-28, `docs/wire/canonical-json.md`).
     pub fn to_canonical_json(&self) -> Vec<u8> {
-        todo!("L3c: FR-REC-10 (D-28)")
+        canon::output_json(self)
     }
 
     /// SHA-256 of [`RunOutput::to_canonical_json`] (D-10).
     pub fn digest(&self) -> ResultDigest {
-        todo!("L3c: FR-REC-10 (D-10, D-28)")
+        ResultDigest::from_bytes(Sha256::digest(self.to_canonical_json()).into())
     }
 }
 
@@ -587,12 +641,12 @@ pub trait EvidenceVerification {
 /// below `params.min_grade` are ignored (FR-REC-03). The returned plaintext outputs are sealed per recipient
 /// by the enclave before leaving it (D-45).
 pub fn evaluate(
-    _verifier: &dyn EvidenceVerification,
-    _params: &RunParams,
-    _tags: &BTreeMap<InvoiceKey, Tag>,
-    _supplier: &SupplierInput,
-    _factors: &[FactorInput],
-    _simulated: bool,
+    verifier: &dyn EvidenceVerification,
+    params: &RunParams,
+    tags: &BTreeMap<InvoiceKey, Tag>,
+    supplier: &SupplierInput,
+    factors: &[FactorInput],
+    simulated: bool,
 ) -> Result<Vec<RunOutput>, ReconciliationError> {
-    todo!("L3c: FR-REC-05, FR-REC-06, FR-REC-07, FR-REC-08, I7, I8, I9, I10")
+    check::run(verifier, params, tags, supplier, factors, simulated)
 }

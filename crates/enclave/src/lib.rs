@@ -6,7 +6,10 @@
 //! simenclave adapter maps these types to the `ReconciliationEnclave` port.
 #![forbid(unsafe_code)]
 
+mod hpke_suite;
 mod json;
+
+pub use hpke_suite::{derive_keypair, generate_keypair, HpkeOpener, HpkeSealer};
 
 use ed25519_dalek::{Signer, SigningKey};
 use factorcheck_domain::reconciliation::{

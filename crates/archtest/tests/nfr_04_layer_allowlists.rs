@@ -221,7 +221,7 @@ fn nfr_04_enclave_rejects_every_unlisted_direct_dependency() {
 
 #[test]
 fn nfr_04_enclave_transitive_networking_through_an_allowed_crate_is_rejected() {
-    for bad in ["reqwest", "hyper", "rustls", "h2", "ring", "hpke"] {
+    for bad in ["reqwest", "hyper", "rustls", "h2", "ring"] {
         let ws = enclave(vec![
             n("factorcheck-domain"),
             n("tlsn-core"),
@@ -363,4 +363,99 @@ fn nfr_04_adapter_unapproved_known_crypto_is_rejected_by_name_for_the_whole_regi
         let v = check_all(&ws.graph());
         assert!(has(&v, Rule::CryptoAllowlist, bad), "{bad}: {v:?}");
     }
+}
+
+// ---- enclave HPKE (D-41 CONFIRMED, lane s3-l3chpke) ------------------------------------------------------
+
+#[test]
+fn nfr_04_enclave_accepts_hpke_as_a_direct_dependency() {
+    let ws = enclave(vec![
+        n("factorcheck-domain"),
+        n("factorcheck-voprf-threshold"),
+        n("hpke"),
+        n("rand_core"),
+    ]);
+    let v = check_all(&ws.graph());
+    assert!(none_of(&v, Rule::EnclaveIsolation), "{v:?}");
+    assert!(none_of(&v, Rule::CryptoAllowlist), "{v:?}");
+}
+
+#[test]
+fn nfr_04_enclave_accepts_hpkes_own_dependency_set_when_reached_through_hpke() {
+    let ws = enclave(vec![n("factorcheck-domain"), n("hpke")]).ext(
+        "hpke",
+        vec![
+            n("x25519-dalek"),
+            n("chacha20poly1305"),
+            n("hkdf"),
+            n("sha2"),
+            n("zeroize"),
+            n("subtle"),
+            n("rand_core"),
+        ],
+    );
+    let v = check_all(&ws.graph());
+    assert!(v.is_empty(), "{v:?}");
+}
+
+#[test]
+fn nfr_04_enclave_still_rejects_networking_reached_through_hpke() {
+    for bad in ["reqwest", "hyper", "rustls", "ring"] {
+        let ws = enclave(vec![n("factorcheck-domain"), n("hpke")])
+            .ext("hpke", vec![n("sneaky")])
+            .ext("sneaky", vec![n(bad)]);
+        let v = check_all(&ws.graph());
+        assert!(has(&v, Rule::EnclaveIsolation, bad), "{bad}: {v:?}");
+    }
+}
+
+#[test]
+fn nfr_04_enclave_rejects_the_hpke_suite_crates_as_direct_dependencies() {
+    for bad in [
+        "x25519-dalek",
+        "chacha20poly1305",
+        "hkdf",
+        "hpke-rs",
+        "hpke-ng",
+    ] {
+        let v = check_all(
+            &enclave(vec![
+                n("factorcheck-domain"),
+                n("factorcheck-voprf-threshold"),
+                n("hpke"),
+                n(bad),
+            ])
+            .graph(),
+        );
+        assert!(has(&v, Rule::EnclaveIsolation, bad), "{bad}: {v:?}");
+    }
+}
+
+#[test]
+fn nfr_04_enclave_suite_crates_reached_through_a_non_hpke_crate_are_rejected() {
+    for bad in ["x25519-dalek", "chacha20poly1305", "hkdf"] {
+        let ws = enclave(vec![n("factorcheck-domain"), n("hpke"), n("tlsn-core")])
+            .ext("tlsn-core", vec![n("some-helper")])
+            .ext("some-helper", vec![n(bad)]);
+        let v = check_all(&ws.graph());
+        assert!(has(&v, Rule::EnclaveIsolation, bad), "{bad}: {v:?}");
+    }
+}
+
+#[test]
+fn nfr_04_domain_ports_and_app_still_reject_hpke() {
+    for (name, dir) in [
+        ("factorcheck-domain", "crates/domain"),
+        ("factorcheck-ports", "crates/ports"),
+        ("factorcheck-app", "crates/app"),
+    ] {
+        let v = check_all(&with(name, dir, vec![n("hpke")]).graph());
+        assert!(!v.is_empty(), "{name}: hpke must be rejected");
+    }
+}
+
+#[test]
+fn nfr_04_threshold_still_rejects_hpke() {
+    let v = check_all(&threshold(vec![n("hpke")]).graph());
+    assert!(!v.is_empty(), "{v:?}");
 }

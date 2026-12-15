@@ -88,6 +88,9 @@ pub(crate) struct Runtime {
     dispatch: Mutex<()>,
     pub index: Mutex<Index>,
     pub outputs: Mutex<BTreeMap<RunId, SignedRunOutput>>,
+    /// Leaves already appended per (actor, idempotency key, purchase), so a retry after exhausted conflicts
+    /// reuses the leaf instead of appending a duplicate (NFR-06, NFR-07, D-s4-l4a-16).
+    pub appended: Mutex<BTreeMap<(String, String, String), crate::registry_uc::Appended>>,
 }
 
 pub(crate) fn locked<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, AppError> {

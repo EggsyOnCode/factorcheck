@@ -10,7 +10,7 @@
 use crate::app::App;
 use crate::codec::request_hash;
 use crate::commands::{OpenRegistrationIntent, Register};
-use crate::core::{participant, program, Effects, Spec};
+use crate::core::{locked, participant, program, Effects, Spec};
 use crate::hashing::derive;
 use crate::views::AuditReport;
 use factorcheck_domain::events::{AggregateId, DuplicateDetected, Event, EventPayload};
@@ -164,8 +164,14 @@ impl<U: UnitOfWork> App<U> {
             batch: false,
         };
         let hash = request_hash("register", &cmd);
-        let memo: Cell<Option<Appended>> = Cell::new(None);
-        self.command(
+        let memo_key = (
+            cmd.actor.to_hex(),
+            cmd.idempotency_key.clone(),
+            cmd.purchase_id.to_hex(),
+        );
+        let remembered = locked(&self.runtime.appended)?.get(&memo_key).copied();
+        let memo: Cell<Option<Appended>> = Cell::new(remembered);
+        let result = self.command(
             &spec,
             &cmd.actor,
             &cmd.idempotency_key,
@@ -237,7 +243,11 @@ impl<U: UnitOfWork> App<U> {
                 self.emit(tx, events)?;
                 Ok(outcome)
             },
-        )
+        );
+        if let Some(appended) = memo.get() {
+            locked(&self.runtime.appended)?.insert(memo_key, appended);
+        }
+        result
     }
 
     /// The consequences of a rejected duplicate (FR-REG-04, FR-ALR-01, D-04): the purchase is Rejected, one

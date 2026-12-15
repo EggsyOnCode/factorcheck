@@ -524,3 +524,29 @@ Decision: `parse_factor_book_csv`, `parse_receivables_csv`, `parse_factor_book_j
 
 ### D-s1-l1d-5: Error mapping for FR-SRC-10  (PROVISIONAL)
 Decision: structural problems and unparsable values are `Malformed`; version != 1 is `UnsupportedSchemaVersion`; an unknown column or key, a negative amount, a half-filled receipt (the empty field is named), a period ending before it starts, and a bank direction other than in/out are `RejectedField` with the schema field name only. One bad row fails the whole export. No business rule is applied. Consequences: FR-SRC-10; lane L1d.
+
+## D-s2-l2a-1: Funding-gate evidence rule  (PROVISIONAL)
+Context: I2 and FR-FIN-04 say "evidence of grade >= minimum captured within the freshness limit" but `ActivationInputs` carries a list of `EvidenceRef`.
+Decision: the gate needs at least one item in the supplied list that is both at or above the minimum grade and fresh (`EvidenceRef::is_fresh`, age <= limit inclusive). No item at or above the minimum grade: `GradeBelowMinimum`. Items at or above the minimum exist but none is fresh: `StaleEvidence`. An empty list is refused. `check_offer` applies the same grade rule to its evidence slice and does not check staleness (no stored reject reason maps to `StaleEvidence`).
+Consequences: tests `fr_fin_03_*`, `fr_fin_04_*`, `i2_i3_funding_gate_*`.
+
+## D-s2-l2a-2: Concentration ratio rounding  (PROVISIONAL)
+Context: FR-FIN-06 and D-06 give ratio = customer outstanding / factor total in bp, without rounding; D-01 says "favor detection".
+Decision: ratio_bp = ceil(customer * 10000 / total) with checked i128; `ConcentrationExceeded` when ratio_bp > `concentration_limit` (equal passes). Checked at activation after I2 and I3.
+Consequences: `fr_fin_06_*`.
+
+## D-s2-l2a-3: Order of offer-time checks and activation errors  (PROVISIONAL)
+Decision: `check_offer` order is AmountMismatch (unknown approved counts as mismatch), IneligibleStatus, GradeBelowMinimum, AdvanceExceedsRate. At activation: I2 (amount, status, grade, staleness), then I3 (`RegistrationMismatch` when the receipt tag or leaf differs from the stored ones), then concentration. Every failing activation leaves the purchase Registered and unchanged.
+Consequences: `fr_fin_03_*`, `fr_fin_04_i2_is_enforced_before_i3`.
+
+## D-s2-l2a-4: ProgramTerms::new validation  (PROVISIONAL)
+Decision: empty eligible set, duplicate statuses and a zero remittance window fail with `DomainError::InvalidValue`; eligible statuses are stored in `InvoiceStatus` declaration order.
+Consequences: `srs_1_3_program_terms_*`.
+
+## D-s2-l2a-5: Program aggregate rules  (PROVISIONAL)
+Decision: `create` adds the supplier as first member (no pseudonym); a Factor needs both pseudonym and pseudonym key, other roles neither; re-adding a participant is `DuplicateMember`; failed calls change nothing; `pin_profile` records or replaces the version per customer; mutators do not bump `version` (the store does, NFR-06).
+Consequences: `srs_3_2_program_*`, `fr_inv_02_program_*`.
+
+## D-s2-l2a-6: Purchase transition table and settlement details  (PROVISIONAL)
+Decision: allowed edges are exactly: mark_verified from Offered; reject from Offered or Verified; mark_registered from Verified; activate from Registered; record_receipt and try_settle from Active; close(Withdrawn) from Registered; close(Repurchased|Defaulted) from Active. Anything else is `InvalidTransition` and changes nothing. `mark_verified` and `mark_registered` raise no event of their own (RegistrationAppended is the registry's). Attributable = `paid.prorate(face, approved, Up)`; Settled needs status Paid and sum(receipts) >= attributable, else `NotSettleable`. `Purchase::advance()` is the requested advance; the FR-FIN-05 limit is enforced by `check_offer`.
+Consequences: `srs_5_1_d03_transition_matrix_*`, `fr_fin_07_*`, `fr_fin_08_*`.

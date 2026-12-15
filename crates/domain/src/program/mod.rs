@@ -63,12 +63,28 @@ pub struct Program {
 impl Program {
     /// Creates a program with the creating supplier as its first member.
     pub fn create(
-        _id: ProgramId,
-        _supplier: ParticipantId,
-        _terms: ProgramTerms,
-        _key_epoch: KeyEpoch,
+        id: ProgramId,
+        supplier: ParticipantId,
+        terms: ProgramTerms,
+        key_epoch: KeyEpoch,
     ) -> Program {
-        todo!("L2a: SRS 3.2 Program")
+        let mut members = BTreeMap::new();
+        members.insert(
+            supplier,
+            Member {
+                role: ParticipantRole::Supplier,
+                pseudonym: None,
+                pseudonym_key: None,
+            },
+        );
+        Program {
+            id,
+            terms,
+            key_epoch,
+            members,
+            profile_versions: BTreeMap::new(),
+            version: 0,
+        }
     }
 
     /// Program identifier.
@@ -105,20 +121,34 @@ impl Program {
     /// (D-49.17).
     pub fn add_member(
         &mut self,
-        _participant: ParticipantId,
-        _role: ParticipantRole,
-        _pseudonym: Option<FactorPseudonym>,
-        _pseudonym_key: Option<Ed25519PublicKey>,
+        participant: ParticipantId,
+        role: ParticipantRole,
+        pseudonym: Option<FactorPseudonym>,
+        pseudonym_key: Option<Ed25519PublicKey>,
     ) -> Result<(), ProgramError> {
-        todo!("L2a: SRS 3.2 Program")
+        let is_factor = role == ParticipantRole::Factor;
+        if is_factor != (pseudonym.is_some() && pseudonym_key.is_some())
+            || (!is_factor && (pseudonym.is_some() || pseudonym_key.is_some()))
+        {
+            return Err(ProgramError::PseudonymRoleMismatch);
+        }
+        if self.members.contains_key(&participant) {
+            return Err(ProgramError::DuplicateMember);
+        }
+        self.members.insert(
+            participant,
+            Member {
+                role,
+                pseudonym,
+                pseudonym_key,
+            },
+        );
+        Ok(())
     }
 
     /// Pins a normalization profile version for a customer.
-    pub fn pin_profile(
-        &mut self,
-        _customer: CustomerId,
-        _version: u32,
-    ) -> Result<(), ProgramError> {
-        todo!("L2a: FR-INV-02")
+    pub fn pin_profile(&mut self, customer: CustomerId, version: u32) -> Result<(), ProgramError> {
+        self.profile_versions.insert(customer, version);
+        Ok(())
     }
 }

@@ -40,3 +40,9 @@ files:
     lane: s1-l1d
   - path: crates/adapters/src-factorbook/src/lib.rs
     lane: s1-l1d
+  - path: crates/domain/src/financing/mod.rs
+    lane: s2-l2a
+  - path: crates/domain/src/program/mod.rs
+    lane: s2-l2a
+  - path: crates/domain/src/shared/terms.rs
+    lane: s2-l2a

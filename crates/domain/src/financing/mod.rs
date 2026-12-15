@@ -3,11 +3,13 @@
 //!
 //! Lane L2a implements the aggregate and its checks.
 
-use crate::events::Event;
+use crate::events::{
+    AggregateId, Event, EventPayload, OfferSubmitted, PurchaseActivated, PurchaseClosed,
+};
 use crate::shared::{
-    Date, DomainError, EvidenceId, EvidenceRef, Instant, InvoiceKey, InvoiceSnapshot, LeafIndex,
-    Money, MoneyError, ParticipantId, ProgramId, ProgramTerms, PurchaseId, PurchaseOutcome,
-    RegistrationReceipt, RejectReason, Tag,
+    Date, DomainError, EvidenceId, EvidenceRef, Instant, InvoiceKey, InvoiceSnapshot,
+    InvoiceStatus, LeafIndex, Money, MoneyError, ParticipantId, ProgramId, ProgramTerms,
+    PurchaseId, PurchaseOutcome, RegistrationReceipt, RejectReason, Rounding, Tag,
 };
 
 /// Financing errors. Variant names follow the SRS error names without the `Err` prefix.
@@ -194,8 +196,30 @@ pub struct Purchase {
 impl Purchase {
     /// Creates an Offered purchase from an Offer (FR-FIN-01); raises `OfferSubmitted`. The purchase exists
     /// even when it is then rejected for amount or status (D-06).
-    pub fn submit(_offer: Offer, _now: Instant) -> Result<(Purchase, Vec<Event>), FinancingError> {
-        todo!("L2a: FR-FIN-01")
+    pub fn submit(offer: Offer, now: Instant) -> Result<(Purchase, Vec<Event>), FinancingError> {
+        let purchase = Purchase {
+            id: offer.purchase_id,
+            program_id: offer.program_id,
+            factor: offer.factor,
+            invoice_key: offer.invoice_key,
+            face: offer.face,
+            advance: offer.requested_advance,
+            evidence: offer.evidence,
+            state: PurchaseState::Offered,
+            reject_reason: None,
+            tag: None,
+            registration: None,
+            receipts: Vec::new(),
+            version: 0,
+        };
+        let payload = EventPayload::OfferSubmitted(OfferSubmitted {
+            purchase_id: purchase.id,
+            program_id: purchase.program_id,
+            factor: purchase.factor,
+            evidence_ids: purchase.evidence.clone(),
+        });
+        let events = vec![purchase.event(0, now, payload)];
+        Ok((purchase, events))
     }
 
     /// Purchase identifier.
@@ -268,36 +292,52 @@ impl Purchase {
     /// FR-FIN-05, I2). On `Err` with [`FinancingError::reject_reason`] the use case calls [`Purchase::reject`].
     pub fn check_offer(
         &self,
-        _invoice: &InvoiceSnapshot,
-        _evidence: &[EvidenceRef],
-        _terms: &ProgramTerms,
+        invoice: &InvoiceSnapshot,
+        evidence: &[EvidenceRef],
+        terms: &ProgramTerms,
         _now: Instant,
     ) -> Result<(), FinancingError> {
-        todo!("L2a: FR-FIN-03, FR-FIN-05, I2")
+        Self::check_amount_status_grade(self.face, invoice, evidence, terms)?;
+        let limit = self.face.mul_bp(terms.advance_rate(), Rounding::Down)?;
+        if self.advance.minor() > limit.minor() {
+            return Err(FinancingError::AdvanceExceedsRate);
+        }
+        Ok(())
     }
 
     /// Offered to Verified (SRS 5.1 "evidence ok").
-    pub fn mark_verified(&mut self, _now: Instant) -> Result<Vec<Event>, FinancingError> {
-        todo!("L2a: SRS 5.1")
+    pub fn mark_verified(&mut self, now: Instant) -> Result<Vec<Event>, FinancingError> {
+        self.require(&[PurchaseState::Offered])?;
+        self.state = PurchaseState::Verified;
+        let _ = now;
+        Ok(Vec::new())
     }
 
     /// Offered or Verified to Rejected with a stored reason (D-06, D-03); raises `PurchaseClosed` with
     /// outcome Rejected and no registration (FR-FIN-08).
     pub fn reject(
         &mut self,
-        _reason: RejectReason,
-        _now: Instant,
+        reason: RejectReason,
+        now: Instant,
     ) -> Result<Vec<Event>, FinancingError> {
-        todo!("L2a: FR-FIN-02, FR-FIN-08 (D-03, D-06)")
+        self.require(&[PurchaseState::Offered, PurchaseState::Verified])?;
+        self.state = PurchaseState::Rejected;
+        self.reject_reason = Some(reason);
+        Ok(vec![self.closed_event(PurchaseOutcome::Rejected, now)])
     }
 
     /// Verified to Registered on a verified registration receipt (SRS 5.1 "tag appended", D-03, D-22).
     pub fn mark_registered(
         &mut self,
-        _receipt: &RegistrationReceipt,
-        _now: Instant,
+        receipt: &RegistrationReceipt,
+        now: Instant,
     ) -> Result<Vec<Event>, FinancingError> {
-        todo!("L2a: SRS 5.1 (I3)")
+        self.require(&[PurchaseState::Verified])?;
+        self.tag = Some(*receipt.tag());
+        self.registration = Some(receipt.leaf_index());
+        self.state = PurchaseState::Registered;
+        let _ = now;
+        Ok(Vec::new())
     }
 
     /// `Activate(receipt, now)`: Registered to Active, enforcing I2 then I3 in that order (FR-FIN-04).
@@ -305,45 +345,191 @@ impl Purchase {
     /// `PurchaseActivated`.
     pub fn activate(
         &mut self,
-        _receipt: &RegistrationReceipt,
-        _inputs: &ActivationInputs,
-        _now: Instant,
+        receipt: &RegistrationReceipt,
+        inputs: &ActivationInputs,
+        now: Instant,
     ) -> Result<Vec<Event>, FinancingError> {
-        todo!("L2a: FR-FIN-04, FR-FIN-06, I2, I3 (D-03)")
+        self.require(&[PurchaseState::Registered])?;
+        // I2: amount, status, grade and freshness.
+        Self::check_amount_status_grade(
+            self.face,
+            &inputs.invoice,
+            &inputs.evidence,
+            &inputs.terms,
+        )?;
+        let fresh = inputs.evidence.iter().any(|e| {
+            e.grade >= inputs.terms.min_grade() && e.is_fresh(now, inputs.terms.freshness())
+        });
+        if !fresh {
+            return Err(FinancingError::StaleEvidence);
+        }
+        // I3: the receipt must be the one this purchase holds.
+        let (tag, leaf) = match (&self.tag, self.registration) {
+            (Some(tag), Some(leaf)) => (*tag, leaf),
+            _ => return Err(FinancingError::RegistrationMismatch),
+        };
+        if *receipt.tag() != tag || receipt.leaf_index() != leaf {
+            return Err(FinancingError::RegistrationMismatch);
+        }
+        // FR-FIN-06: concentration, ratio rounded up (D-s2-l2a-2).
+        let customer = inputs.book.customer_outstanding.minor();
+        let total = inputs.book.factor_total_outstanding.minor();
+        let ratio = if customer <= 0 {
+            0
+        } else if total <= 0 {
+            return Err(FinancingError::ConcentrationExceeded);
+        } else {
+            let scaled = customer.checked_mul(10_000).ok_or(MoneyError::Overflow)?;
+            let q = scaled / total;
+            if scaled % total == 0 {
+                q
+            } else {
+                q.checked_add(1).ok_or(MoneyError::Overflow)?
+            }
+        };
+        if ratio > i128::from(inputs.terms.concentration_limit().get()) {
+            return Err(FinancingError::ConcentrationExceeded);
+        }
+        self.state = PurchaseState::Active;
+        let payload = EventPayload::PurchaseActivated(PurchaseActivated {
+            purchase_id: self.id,
+            program_id: self.program_id,
+            factor: self.factor,
+            tag,
+            face: self.face,
+            advance: self.advance,
+        });
+        Ok(vec![self.event(0, now, payload)])
     }
 
     /// Records a factor receipt (SRS 3.2 "records factor receipts", I9).
     pub fn record_receipt(
         &mut self,
-        _date: Date,
-        _amount: Money,
-        _now: Instant,
+        date: Date,
+        amount: Money,
+        now: Instant,
     ) -> Result<Vec<Event>, FinancingError> {
-        todo!("L2a: FR-FIN-07")
+        self.require(&[PurchaseState::Active])?;
+        let _ = now;
+        self.receipts.push(Receipt { date, amount });
+        Ok(Vec::new())
     }
 
     /// Active to Settled when customer status is Paid and `sum(receipts) >= attributable` (FR-FIN-07, D-06,
     /// D-01); a partial payment does not settle (`NotSettleable`). Raises `PurchaseClosed`.
     pub fn try_settle(
         &mut self,
-        _invoice: &InvoiceSnapshot,
-        _now: Instant,
+        invoice: &InvoiceSnapshot,
+        now: Instant,
     ) -> Result<Vec<Event>, FinancingError> {
-        todo!("L2a: FR-FIN-07 (D-06, D-01)")
+        self.require(&[PurchaseState::Active])?;
+        let approved = invoice.approved.ok_or(FinancingError::NotSettleable)?;
+        if invoice.status != InvoiceStatus::Paid {
+            return Err(FinancingError::NotSettleable);
+        }
+        let attributable = invoice.paid.prorate(&self.face, &approved, Rounding::Up)?;
+        let mut received: i128 = 0;
+        for r in &self.receipts {
+            received = received
+                .checked_add(r.amount.minor())
+                .ok_or(MoneyError::Overflow)?;
+        }
+        if received < attributable.minor() {
+            return Err(FinancingError::NotSettleable);
+        }
+        self.state = PurchaseState::Settled;
+        Ok(vec![self.closed_event(PurchaseOutcome::Settled, now)])
     }
 
     /// `ClosePurchase{reason}` (D-14): Registered to Withdrawn, Active to Repurchased or Defaulted. Raises
     /// `PurchaseClosed` so the registry releases the registration (FR-FIN-08).
     pub fn close(
         &mut self,
-        _reason: CloseReason,
-        _now: Instant,
+        reason: CloseReason,
+        now: Instant,
     ) -> Result<Vec<Event>, FinancingError> {
-        todo!("L2a: FR-FIN-07, FR-FIN-08 (D-03, D-06)")
+        let (from, state, outcome) = match reason {
+            CloseReason::Withdrawn => (
+                PurchaseState::Registered,
+                PurchaseState::Withdrawn,
+                PurchaseOutcome::Withdrawn,
+            ),
+            CloseReason::Repurchased => (
+                PurchaseState::Active,
+                PurchaseState::Repurchased,
+                PurchaseOutcome::Repurchased,
+            ),
+            CloseReason::Defaulted => (
+                PurchaseState::Active,
+                PurchaseState::Defaulted,
+                PurchaseOutcome::Defaulted,
+            ),
+        };
+        self.require(&[from])?;
+        self.state = state;
+        Ok(vec![self.closed_event(outcome, now)])
     }
 
     /// Terminal outcome of a terminal state, `None` while the purchase is live.
     pub fn outcome(&self) -> Option<PurchaseOutcome> {
-        todo!("L2a: FR-FIN-08")
+        match self.state {
+            PurchaseState::Rejected => Some(PurchaseOutcome::Rejected),
+            PurchaseState::Withdrawn => Some(PurchaseOutcome::Withdrawn),
+            PurchaseState::Repurchased => Some(PurchaseOutcome::Repurchased),
+            PurchaseState::Defaulted => Some(PurchaseOutcome::Defaulted),
+            PurchaseState::Settled => Some(PurchaseOutcome::Settled),
+            PurchaseState::Offered
+            | PurchaseState::Verified
+            | PurchaseState::Registered
+            | PurchaseState::Active => None,
+        }
+    }
+
+    fn require(&self, allowed: &[PurchaseState]) -> Result<(), FinancingError> {
+        if allowed.contains(&self.state) {
+            Ok(())
+        } else {
+            Err(FinancingError::InvalidTransition)
+        }
+    }
+
+    fn event(&self, index: u64, now: Instant, payload: EventPayload) -> Event {
+        Event::new(
+            AggregateId::Purchase(self.id),
+            self.version + index,
+            now,
+            payload,
+        )
+    }
+
+    fn closed_event(&self, outcome: PurchaseOutcome, now: Instant) -> Event {
+        let payload = EventPayload::PurchaseClosed(PurchaseClosed {
+            purchase_id: self.id,
+            program_id: self.program_id,
+            outcome,
+            reject_reason: self.reject_reason,
+            registration: self.registration,
+        });
+        self.event(0, now, payload)
+    }
+
+    /// I2 and FR-FIN-03 shared rules (D-s2-l2a-1, D-s2-l2a-3): amount, status, grade.
+    fn check_amount_status_grade(
+        face: Money,
+        invoice: &InvoiceSnapshot,
+        evidence: &[EvidenceRef],
+        terms: &ProgramTerms,
+    ) -> Result<(), FinancingError> {
+        match invoice.approved {
+            Some(approved) if face.minor() <= approved.minor() => {}
+            _ => return Err(FinancingError::AmountMismatch),
+        }
+        if !terms.eligible_statuses().contains(&invoice.status) {
+            return Err(FinancingError::IneligibleStatus);
+        }
+        if !evidence.iter().any(|e| e.grade >= terms.min_grade()) {
+            return Err(FinancingError::GradeBelowMinimum);
+        }
+        Ok(())
     }
 }

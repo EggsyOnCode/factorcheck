@@ -1,0 +1,37 @@
+schema_version: 1
+id: st03-inflated-invoice
+title: Self-test, F1 inflated invoice
+description: The supplier claims more than the customer approved; the offer is refused before funding.
+customers:
+  - { handle: retailer-a, customer_id: E123456789, profile: "retailer-a@3" }
+program:
+  key_epoch: 1
+  terms:
+    eligible_statuses: [approved, scheduled]
+    min_grade: A
+    advance_rate_bp: 8000
+    concentration_limit_bp: 10000
+    remittance_window_business_days: 5
+    evidence_freshness_secs: 86400
+    roll_forward_tolerance_minor: "0"
+factors:
+  - { handle: factor-a, label: "Factor A" }
+invoices:
+  - handle: inv-1
+    customer: retailer-a
+    customer_ref: "INV-0001"
+    po_no: "PO-1"
+    supplier_number: "S-1"
+    original_minor: "100000"
+    approved_minor: "100000"
+    status: approved
+    route: portal
+    tls: "1.3"
+supplier_behavior:
+  - { kind: inflate, invoice: inv-1, claimed_minor: "150000" }
+timeline:
+  - { at: "2026-03-02T10:00:00Z", actor: supplier, action: ingest, args: { invoice: inv-1, source: portal }, expect: { ok: true } }
+  - { at: "2026-03-02T10:05:00Z", actor: factor-a, action: submit_offer, id: offer-a, args: { invoice: inv-1, factor: factor-a, face_minor: "150000", advance_minor: "120000" }, expect: { error: "financing.amount_mismatch" } }
+expect:
+  detection:
+    - { fraud: F1, point: before_funding }

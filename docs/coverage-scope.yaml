@@ -148,3 +148,11 @@ files:
     lane: s4-l4c
   - path: crates/adapters/cli/src/exec.rs
     lane: s4-l4c
+  - path: crates/harness/src/scenario.rs
+    lane: s4-l4d
+  - path: crates/harness/src/report.rs
+    lane: s4-l4d
+  - path: crates/harness/src/runner.rs
+    lane: s4-l4d
+  - path: crates/harness/src/doubles.rs
+    lane: s4-l4d

@@ -123,7 +123,7 @@ fn tree(tag: &str, files: &[(&str, &str)]) -> PathBuf {
     d
 }
 
-const GOOD_TC: (&str, &str) = ("rust-toolchain.toml", "[toolchain]\nchannel = \"1.90.0\"\n");
+const GOOD_TC: (&str, &str) = ("rust-toolchain.toml", "[toolchain]\nchannel = \"1.95.0\"\n");
 
 #[test]
 fn nfr_04_d50_guard_passes_on_the_real_workspace() {
@@ -150,7 +150,7 @@ fn nfr_04_d50_guard_passes_on_a_clean_fixture() {
 
 #[test]
 fn nfr_04_d50_guard_rejects_nightly_or_unpinned_toolchain() {
-    for ch in ["nightly", "nightly-2026-01-01", "stable", "beta", "1.90"] {
+    for ch in ["nightly", "nightly-2026-01-01", "stable", "beta", "1.95"] {
         let d = tree(
             "tc",
             &[(

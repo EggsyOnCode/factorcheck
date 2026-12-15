@@ -303,6 +303,8 @@ Context: NFR-14 and D-15 ask the M0 lane to pin the highest stable Rust that sat
 Decision: `rust-toolchain.toml` pins channel `1.90.0` (the installed stable) with components rustfmt, clippy and llvm-tools-preview; no extra targets (Linux x86_64 only). `[workspace.package] rust-version = "1.90"`, inherited by every member through `rust-version.workspace = true`. MSRV equals the pinned channel until the M6 lane records the tlsn MSRV result (D-15), which may raise the pin.
 Consequences: NFR-14, NFR-15, D-15. Confirmed by the user: toolchain 1.90.0, MSRV 1.90. A later lane whose dependency needs a newer stable raises it through a new decision.
 
+[AMENDED D-52] The pin is now stable `1.95.0` and `rust-version = "1.95"` (see D-52); the 1.90 values above are superseded.
+
 ## D-36: Invoice key preimage follows the SRS literally  (CONFIRMED, user, 2026-12-15)
 Context: FR-INV-03 defines the key; the planner left byte layout open.
 Decision: `InvoiceKey = SHA-256("factorcheck/v1" || customer_id || 0x1f || norm(po) || 0x1f || norm(ref))` with `customer_id` as the kind byte ('E' or 'D') plus 9 ASCII digits (D-02), `norm(po)` and `norm(ref)` the normalised UTF-8 bytes, and 0x1f the separator. No length prefixes. Control characters below 0x20 are rejected in PO numbers and references (D-48), so the separator cannot occur inside a component.
@@ -691,3 +693,8 @@ Consequences: `crates/enclave/Cargo.toml`, `crates/enclave/src/hpke_suite.rs`.
 ### D-s3-l3chpke-2: archtest accepts aes and aes-gcm below the hpke edge (PROVISIONAL)
 Decision: hpke 0.12 depends unconditionally on `aes-gcm` (and `aes`); the enclave transitive rule therefore accepts `aes` and `aes-gcm` only when reached through `hpke`, like `x25519-dalek`, `chacha20poly1305` and `hkdf`. Direct use or any other path stays rejected. The AES code is linked but not used by our suite (ChaCha20-Poly1305 only).
 Consequences: `crates/archtest/src/lib.rs` `HPKE_OWN_DEPS`.
+
+### D-52: Toolchain and MSRV: stable 1.95.0, rust-version 1.95  (CONFIRMED, user, 2026-12-15)
+Context: zkTLS uses TLSNotary v0.1.0-beta.1, whose mpz crates require rustc 1.95. D-35 pinned 1.90.0.
+Decision: `rust-toolchain.toml` pins channel `1.95.0` (stable; amends D-35), workspace `rust-version = "1.95"`, CI sets `RUSTUP_TOOLCHAIN: 1.95.0`. Stays on stable, so D-50 (the AVX-512 backend needs nightly) still holds and the D-50 guard still rejects nightly. cargo-deny stays at 0.21.0.
+Consequences: NFR-04, NFR-15, D-35, D-50.

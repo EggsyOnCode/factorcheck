@@ -38,7 +38,7 @@ fn nfr_14_rust_toolchain_pins_an_exact_stable_version() {
     let ch = toml_str(&t, "channel").expect("channel key");
     assert!(
         is_exact_version(&ch),
-        "channel must be an exact stable version like 1.90.0, got {ch:?}"
+        "channel must be an exact stable version like 1.95.0, got {ch:?}"
     );
     assert!(ch.starts_with("1."), "{ch}");
     for c in ["rustfmt", "clippy"] {

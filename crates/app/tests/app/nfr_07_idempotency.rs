@@ -424,3 +424,152 @@ fn nfr_07_property_replays_never_change_outcomes_and_the_log_keeps_i4() {
     });
     result.expect("property");
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// D-s4-l4tight-1: an ingest idempotency key is bound to actor, program and, per record in order, source id,
+// source type, method and all facts; captured_at, proof_ref and raw bytes are not part of the hash.
+
+mod ingest_binding {
+    use super::*;
+    use factorcheck_domain::shared::{EvidenceMethod, InvoiceStatus, SourceId, SourceType};
+    use factorcheck_ports::SourceRecord;
+
+    fn ingest_with(
+        w: &World,
+        key: &str,
+        records: Vec<SourceRecord>,
+    ) -> Result<Vec<factorcheck_domain::shared::EvidenceId>, AppError> {
+        w.app.ingest(IngestSourceRecords {
+            idempotency_key: key.to_string(),
+            actor: w.supplier.id,
+            program_id: w.program,
+            records,
+        })
+    }
+
+    fn base(w: &World, n: u32) -> Vec<SourceRecord> {
+        w.records(n, InvoiceStatus::Approved, None, w.clock.millis() - HOUR_MS)
+    }
+
+    #[test]
+    fn nfr_07_two_different_equal_length_batches_under_one_key_are_key_reuse() {
+        let w = World::new();
+        let first = ingest_with(&w, "k", base(&w, 1)).expect("first");
+        let before = footprint(&w);
+        let second = ingest_with(&w, "k", base(&w, 2));
+        assert_eq!(second, Err(AppError::IdempotencyKeyReuse));
+        assert_ne!(second.as_ref().ok(), Some(&first));
+        assert_eq!(footprint(&w), before, "a refused reuse has no side effect");
+        // The first batch is still what the key answers.
+        assert_eq!(ingest_with(&w, "k", base(&w, 1)).expect("replay"), first);
+    }
+
+    #[test]
+    fn nfr_07_a_changed_status_fact_under_one_key_is_key_reuse() {
+        let w = World::new();
+        ingest_with(&w, "k", base(&w, 1)).expect("first");
+        let other = w.records(1, InvoiceStatus::Rejected, None, w.clock.millis() - HOUR_MS);
+        assert_eq!(
+            ingest_with(&w, "k", other),
+            Err(AppError::IdempotencyKeyReuse)
+        );
+    }
+
+    #[test]
+    fn nfr_07_a_changed_source_id_source_type_or_method_under_one_key_is_key_reuse() {
+        type Edit = fn(&mut SourceRecord);
+        let edits: [(&str, Edit); 3] = [
+            ("source id", |r| {
+                r.evidence.source_id = SourceId::new("portal-b").expect("source");
+            }),
+            ("source type", |r| {
+                r.evidence.source_type = SourceType::Bank;
+            }),
+            ("method", |r| {
+                r.evidence.method = EvidenceMethod::Unverified;
+            }),
+        ];
+        for (what, edit) in edits {
+            let w = World::new();
+            ingest_with(&w, "k", base(&w, 1)).expect("first");
+            let mut records = base(&w, 1);
+            edit(&mut records[0]);
+            w.prove_records(&records);
+            assert_eq!(
+                ingest_with(&w, "k", records),
+                Err(AppError::IdempotencyKeyReuse),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn nfr_07_record_order_is_part_of_the_request() {
+        let w = World::new();
+        ingest_with(&w, "k", base(&w, 1)).expect("first");
+        let mut swapped = base(&w, 1);
+        swapped.reverse();
+        assert_eq!(
+            ingest_with(&w, "k", swapped),
+            Err(AppError::IdempotencyKeyReuse)
+        );
+    }
+
+    #[test]
+    fn nfr_07_a_repull_of_the_same_facts_with_fresh_proofs_returns_the_original_answer() {
+        let w = World::new();
+        let first = ingest_with(&w, "k", base(&w, 1)).expect("first");
+        let before = footprint(&w);
+        w.clock.advance_secs(1800);
+        // Later capture time, new raw bytes and so new proof references: the same facts.
+        let fresh = w.records(1, InvoiceStatus::Approved, None, w.clock.millis() - 60_000);
+        assert_ne!(fresh[0].raw, base(&w, 1)[0].raw);
+        let again = ingest_with(&w, "k", fresh).expect("re-pull replays");
+        assert_eq!(again, first);
+        assert_eq!(
+            footprint(&w),
+            before,
+            "no new evidence, event or outbox entry"
+        );
+    }
+
+    #[test]
+    fn nfr_07_an_identical_repeat_returns_the_original_answer_with_no_side_effects() {
+        let w = World::new();
+        let records = base(&w, 1);
+        let first = ingest_with(&w, "k", records.clone()).expect("first");
+        let before = footprint(&w);
+        assert_eq!(ingest_with(&w, "k", records).expect("repeat"), first);
+        assert_eq!(footprint(&w), before);
+    }
+
+    #[test]
+    fn nfr_07_property_one_key_answers_only_its_own_facts() {
+        let config = PropConfig {
+            cases: 12,
+            failure_persistence: None,
+            rng_algorithm: RngAlgorithm::ChaCha,
+            ..PropConfig::default()
+        };
+        let mut runner =
+            TestRunner::new_with_rng(config, TestRng::from_seed(RngAlgorithm::ChaCha, &[9u8; 32]));
+        let result = runner.run(&(1u32..6, 1u32..6, 0i64..3_000_000), |(a, b, shift)| {
+            let w = World::new();
+            let first = ingest_with(&w, "k", base(&w, a)).expect("first");
+            let later = w.records(
+                b,
+                InvoiceStatus::Approved,
+                None,
+                w.clock.millis() - HOUR_MS - shift,
+            );
+            let second = ingest_with(&w, "k", later);
+            if a == b {
+                prop_assert_eq!(second, Ok(first));
+            } else {
+                prop_assert_eq!(second, Err(AppError::IdempotencyKeyReuse));
+            }
+            Ok(())
+        });
+        assert!(result.is_ok(), "{result:?}");
+    }
+}

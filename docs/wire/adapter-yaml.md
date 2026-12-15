@@ -19,7 +19,8 @@ fields:                               # JSONPath-subset field map
   paid_amount:          $.invoice.payment.amount      # optional
   paid_date:            $.invoice.payment.date        # optional, YYYY-MM-DD
   remit_to:             $.invoice.payment.account     # optional; disclosed as SHA-256 only
-status_map: { RCVD: received, APPRV: approved, SCHED: scheduled, PART: partially_paid, PD: paid, REJ: rejected }
+status_map: { RCVD: Received, APPRV: Approved, SCHED: Scheduled, PART: PartiallyPaid, PD: Paid, REJ: Rejected }
+paid_status_reported: true            # D-47: false for sources that do not reliably report Paid (cXML)
 redact: ["*"]                         # the only supported value (D-05): everything not in fields
 normalization_profile: retailer-a@3   # <customer-slug>@<version> (docs/wire/normalization-profile.md)
 ```
@@ -27,7 +28,7 @@ normalization_profile: retailer-a@3   # <customer-slug>@<version> (docs/wire/nor
 Rules:
 
 - Required keys: `adapter`, `kind`, `host`, `tls`, `request`, `fields` (with `customer_invoice_ref`, `po_no`,
-  `approved_amount`, `status`), `status_map`, `redact`, `normalization_profile`. Optional: `paid_amount`,
+  `approved_amount`, `status`), `status_map`, `redact`, `normalization_profile`. `paid_status_reported` (boolean, default `true`; D-47) is optional. Optional: `paid_amount`,
   `paid_date`, `remit_to`.
 - An unknown top-level key (or an unknown key in `request`, `fields`) fails at load, and a load failure stops
   startup (FR-SRC-07, D-05, NFR-13).
@@ -36,11 +37,12 @@ Rules:
 - Amounts are decimal strings with at most 2 decimals, parsed to minor units; more decimals fail with
   `source.too_many_decimals` (D-05).
 - A status string not in `status_map` fails with `source.unmapped_status` (D-05). `status_map` values are
-  `InvoiceStatus` strings.
+  PascalCase `InvoiceStatus` names exactly as in SRS 7.4 (`Received`, `Approved`, `Scheduled`, `PartiallyPaid`,
+  `Paid`, `Rejected`, `Credited`, `Unknown`; D-49.19), unlike the snake_case enum strings used elsewhere on the wire.
 - `remit_to` is delivered as `SHA-256(raw string)` only (D-05); the raw string is never disclosed or stored.
 - `{customer_invoice_ref}` in `path` is the only template variable; the request carries no other templating.
 - The customer identity of the records comes from the referenced normalization profile's `customer_id`.
 - The notary endpoint, notary public key and credentials are process configuration of the `zktls` adapter, not
-  part of this file (credentials and cookies are never disclosed, FR-ZK-02; PROVISIONAL D-49.13).
+  part of this file (credentials and cookies are never disclosed, FR-ZK-02; D-49.13).
 - The same schema family is extended by `kind: cxml_network` and `kind: ubl_ap` in lanes L1c and L3b by a
   decision; Stage 0 freezes `portal_zktls` only.

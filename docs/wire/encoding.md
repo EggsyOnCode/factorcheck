@@ -20,7 +20,7 @@ plaintext and canonical JSON (`docs/wire/canonical-json.md`).
 There are no floating-point numbers anywhere (NFR-03). Integers are written in decimal without leading zeros,
 sign `+`, exponent or fraction.
 
-## Identifier derivation (PROVISIONAL D-49.2)
+## Identifier derivation (D-49.2)
 
 Identifiers are never random (NFR-02, NFR-07). The application derives them as the first N bytes of
 `SHA-256(ID_DERIVATION_DOMAIN || kind || 0x00 || inputs)` where `ID_DERIVATION_DOMAIN` is `factorcheck/id/v1`,
@@ -33,6 +33,7 @@ Identifiers are never random (NFR-02, NFR-07). The application derives them as t
 | `PurchaseId` | `purchase` | `ProgramId` (32) `||` actor `ParticipantId` (16) `||` `idempotency_key` bytes | 16 |
 | `EvidenceId` | `evidence` | `ProgramId` (32) `||` `ProofRef` (32) | 16 |
 | `RunId` | `run` | `ProgramId` (32) `||` period start days `i32` big-endian `||` period end days `i32` big-endian | 16 |
+| `FactorPseudonym` | `factor_pseudonym` | `ProgramId` (32) `||` factor `ParticipantId` (16) | 16 |
 | `AlertId` | `alert` | `RunId` or `ProgramId` (as applicable) `||` recipient `ParticipantId` `||` alert canonical bytes | 16 |
 
 `EventId` is derived in `Event::new` as the first 16 bytes of
@@ -45,7 +46,8 @@ the aggregate version plus the event's index in the batch.
 `{"fact": <CanonicalFact>, "evidence": <EvidenceDraft>, "raw": "<hex>"}`. `CanonicalFact` is
 `{"type": "invoice" | "status" | "credit" | "bank_flow" | "factor_book_row", ...fields}` with the field names of
 the Rust structs in `crates/ports/src/source.rs` (`snake_case`), encoded per the table above.
-`EvidenceDraft` has `source_id`, `source_type`, `method`, `captured_at`, `proof_ref`. The grade is never sent
+`CanonicalFact` also has `"receivables"` (`ReceivablesFact`: `customer`, `period_start`, `period_end`, `opening`, `closing`; I10, `docs/wire/factor-book.md`).
+`EvidenceDraft` has `source_id`, `source_type`, `method`, `captured_at`, `proof_ref`, `paid_status_reported` (D-47). The grade is never sent
 (FR-SRC-02).
 
 ## Domain-separation strings
@@ -57,6 +59,8 @@ All are in `crates/domain/src/shared/constants.rs`; changing one changes every v
 | `INVOICE_KEY_DOMAIN` | `factorcheck/v1` | invoice key (FR-INV-03) |
 | `LEAF_SIGNATURE_DOMAIN` | `factorcheck/leaf/v1` | leaf signature (FR-REG-07) |
 | `INTENT_SIGNATURE_DOMAIN` | `factorcheck/intent/v1` | registration intent (FR-REG-05) |
+| `ENCLAVE_INTENT_SIGNATURE_DOMAIN` | `factorcheck/intent-enclave/v1` | enclave-principal intent (FR-REC-04, D-43) |
+| `SEALED_OUTPUT_INFO` | `factorcheck/sealed-output/v1` | HPKE info of sealed run outputs (D-45) |
 | `REQUEST_SIGNATURE_DOMAIN` | `factorcheck/request/v1` | HTTP request signature (NFR-09) |
 | `RUN_OUTPUT_SIGNATURE_DOMAIN` | `factorcheck/run-output/v1` | enclave output signature (FR-REC-06) |
 | `SEALED_INPUT_INFO` | `factorcheck/sealed-input/v1` | HPKE info (FR-REC-01) |
@@ -66,6 +70,7 @@ All are in `crates/domain/src/shared/constants.rs`; changing one changes every v
 | `ATTESTATION_USER_DATA_DOMAIN` | `factorcheck/attestation/v1` | attestation user data (FR-REC-02) |
 | `ANCHOR_EIP712_NAME`, `ANCHOR_EIP712_VERSION` | `FactorCheck LogAnchor`, `1` | EIP-712 domain (D-09) |
 
-Customer pseudonym (PROVISIONAL D-41): `HMAC-SHA256(key = program_secret (32 bytes),
-message = CUSTOMER_PSEUDONYM_DOMAIN || customer_id preimage (10 bytes)))` truncated to the first 16 bytes. The
+Customer pseudonym (D-41): `HMAC-SHA256(key = program_secret (32 bytes),
+message = CUSTOMER_PSEUDONYM_DOMAIN || customer_id preimage (10 bytes))` truncated to the first 16 bytes, computed
+with the `hmac` crate over `sha2` (D-41). The
 program secret is created at program setup and held by the supplier node and the enclave only.

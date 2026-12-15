@@ -23,17 +23,19 @@ Validation (all failures are load errors, FR-INV-02, D-02):
 - `args` is absent or empty for every op except `regex_replace`, which requires exactly two strings.
 - `customer_id` and `version` are required; `transforms` may be empty.
 
-Semantics (PROVISIONAL D-48; the S0c vectors follow these):
+Semantics (D-48, D-40; the S0c vectors follow these):
 
 | `op` | Effect on a string |
 | --- | --- |
-| `trim` | remove leading and trailing Unicode White_Space (Rust `str::trim`) |
-| `uppercase` | Unicode uppercase (Rust `str::to_uppercase`, locale independent) |
+| `trim` | remove leading and trailing ASCII whitespace (space, tab, CR, LF, FF; other bytes unchanged) |
+| `uppercase` | ASCII uppercase (`a` to `z` only; other bytes unchanged, Rust `str::to_ascii_uppercase`) |
 | `strip_leading_zeros` | remove all leading `0`; an all-zero string becomes `0` |
 | `remove_separators` | delete every character in `- _ . / ` and space (D-02) |
-| `regex_replace` | replace every non-overlapping match (Rust `regex` dialect, no look-around, D-02) with the replacement; `$1` and `${name}` expand captures |
+| `regex_replace` | replace every non-overlapping match (Rust `regex` dialect, no look-around, D-02, D-40) with the replacement; `$1` and `${name}` expand captures |
 
-A result that is empty fails with `receivables.invalid_normalized_reference`. The same profile applies to the
+A result that is empty fails with `receivables.invalid_normalized_reference`. A raw reference or PO number containing a control character below `0x20` is rejected at construction with `shared.invalid_reference` (D-48), so the `0x1f` key separator cannot occur inside a component. The same profile applies to the
 PO number and the customer invoice reference. Profile versions are pinned per customer in the program
-(`Program::profile_versions`) and shared by all participants. The `regex` crate is not in the domain allowlist:
-see PROVISIONAL D-40 (lane L1a stops on it).
+(`Program::profile_versions`) and shared by all participants. The `regex` crate is allowed in the domain (D-40):
+`NormalizationProfile` holds each compiled regex in a wrapper type that compares by its source pattern. The YAML
+loader is the adapter `crates/adapters/normalization-yaml` (D-49.18), which calls the domain constructor so that an
+invalid profile fails at load (FR-INV-02).

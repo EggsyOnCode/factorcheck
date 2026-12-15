@@ -2,8 +2,7 @@
 
 Spec: FR-SCN-01 to FR-SCN-04, FR-BL-05, FR-BL-06, SRS 9.4; D-13, D-21, D-28. Machine-readable forms:
 `scenario.schema.json` and `report.schema.json` (JSON Schema draft 2020-12; the YAML scenario is validated as
-its JSON equivalent). The Rust DTO of D-13 lives in `crates/harness` (PROVISIONAL D-46: ports and app take
-no serde). Harness lane: L4d. Files: `testdata/scenarios/<id>.yaml` with the golden `<id>.report.json` beside it.
+its JSON equivalent). The Rust DTO of D-13 lives in `crates/harness`, which may derive serde (D-46). Harness lane: L4d. Files: `testdata/scenarios/<id>.yaml` with the golden `<id>.report.json` beside it.
 
 ## 1. Scenario file
 
@@ -27,7 +26,9 @@ Top-level keys (unknown keys fail at load):
 
 `{handle, customer, customer_ref, po_no, supplier_number, original_minor, approved_minor, status, paid_minor,
 paid_date, route, tls}` where amounts are decimal strings of minor units, `status` an `InvoiceStatus` string,
-`paid_date` `YYYY-MM-DD` (optional), `route` one of `portal`, `cxml`, `ubl` (how the customer-side record is
+`paid_date` `YYYY-MM-DD` (optional), `paid_status_reported` boolean (optional, default `true`; D-47: when `false` the
+source never reports Paid, so where it would show `NotPaid` the payment state is `Unknown`; the harness sets it
+`false` for every `cxml` route by default and golden scenario 9 relies on it), `route` one of `portal`, `cxml`, `ubl` (how the customer-side record is
 reachable), `tls` `"1.2"` or `"1.3"` for portal routes. `supplier_number` is the supplier's own number and is
 never a key input (FR-INV-04). Omitting an invoice from the truth while the supplier offers it models a
 fabricated invoice (F1).
@@ -53,7 +54,7 @@ Each entry: `at` (UTC instant `YYYY-MM-DDTHH:MM:SSZ`, driven against the fake cl
 file order and `at` is non-decreasing), `actor` (`supplier`, a factor handle, a customer handle,
 `operator-1` to `operator-3`, or `system`), `action`, `args` (object). Optional members: `id` (string handle for
 later entries to reference) and `expect` (`{ok: true}` or `{error: "<code>"}` with a code from `docs/api.md`),
-PROVISIONAL D-49.15.
+D-49.15.
 
 | `action` | `args` | Use case |
 | --- | --- | --- |

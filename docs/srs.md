@@ -397,6 +397,7 @@ assay/
       zktls/                     # TLSNotary prover + presentation verifier
       voprf-client/              # blinding, DLEQ verify, Lagrange combine  [AMENDED D-27] Lagrange combine and Finalize live in crates/voprf-threshold
       taglog/                    # RFC 9162 tree, proofs, file-backed store
+      normalization-yaml/        # **[AMENDED D-49.18]** loads normalization profile YAML, calls the domain constructor
       anchor-evm/                # alloy bindings to LogAnchor
       enclave-host/              # vsock client, attestation verification
     voprf-threshold/             # [AMENDED D-27] bounded threshold-combination code (D-08); re-exported by voprf-client; enclave may depend on it

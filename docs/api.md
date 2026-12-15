@@ -65,7 +65,7 @@ in `crates/app/src/commands.rs` and `views.rs`.
 | Method and path | Use case | Body (request) | Success |
 | --- | --- | --- | --- |
 | `POST /v1/programs` | `ProgramService::create_program` | `terms`, `key_epoch` | 201 `{program_id}` |
-| `POST /v1/participants` | `ProgramService::register_participant` | `role`, `label`, `signing_key`, optional `anchor_address`, optional `program_id` | 201 `{participant_id}` |
+| `POST /v1/participants` | `ProgramService::register_participant` | `role`, `label`, `signing_key`, optional `pseudonym_key` (factors joining a program, D-49.17), optional `anchor_address`, optional `program_id` | 201 `{participant_id}` |
 
 ### Evidence
 
@@ -73,7 +73,7 @@ in `crates/app/src/commands.rs` and `views.rs`.
 | --- | --- | --- | --- |
 | `POST /v1/programs/{program_id}/evidence` | `EvidenceService::ingest` | `records` (source records, `docs/wire/encoding.md`) | 201 `{evidence_ids}` |
 | `POST /v1/evidence/{evidence_id}/verify` | `EvidenceService::verify` | none | 200 `EvidenceView` |
-| `GET /v1/evidence/{evidence_id}` | `EvidenceService::verify` (read path) | none | 200 `EvidenceView` |
+| `GET /v1/evidence/{evidence_id}` | `EvidenceService::evidence` (read-only, D-49.20) | none | 200 `EvidenceView` |
 
 ### Financing
 
@@ -91,13 +91,13 @@ in state `rejected` with its stored reason (D-06); the response is the error, an
 
 | Method and path | Use case | Body | Success |
 | --- | --- | --- | --- |
-| `POST /v1/purchases/{purchase_id}/intents` | `RegistryService::open_intent` | `expiry`, `nonce`, `signature` | 201 `IntentToken` |
-| `POST /v1/purchases/{purchase_id}/registrations` | `RegistryService::register` | `leaf` (hex of the 109-byte wire leaf, `docs/wire/leaf.md`) | 201 receipt `{tag, leaf_index, tree_size, root}` |
+| `POST /v1/purchases/{purchase_id}/intents` | `RegistryService::open_intent` | `expiry`, `nonce` (the node signs through the `Signer` port, D-42) | 201 `IntentToken` |
+| `POST /v1/purchases/{purchase_id}/registrations` | `RegistryService::register` | `tag` (`{value, epoch}`; the node builds and signs the 109-byte leaf through the `Signer` port, D-42, `docs/wire/leaf.md`) | 201 receipt `{tag, leaf_index, tree_size, root}` |
 | `GET /v1/programs/{program_id}/log/head` | `TagLogStore::head` | none | 200 `{tree_size, root}` (public) |
 | `GET /v1/programs/{program_id}/log/leaves?from=&to=` | `TagLogStore::leaves` | none | 200 `{leaves: [hex, ...]}` (public) |
 | `GET /v1/programs/{program_id}/log/inclusion?index=&size=` | `RegistryService::inclusion` | none | 200 `{leaf_index, tree_size, path: [hex, ...]}` (public) |
 | `GET /v1/programs/{program_id}/log/consistency?old=&new=` | `RegistryService::consistency` | none | 200 `{old_size, new_size, path: [hex, ...]}` (public) |
-| `GET /v1/programs/{program_id}/log/audit?size=` | `RegistryService::audit` | none | 200 `AuditReport` (public) |
+| `GET /v1/programs/{program_id}/log/audit?size=` | `RegistryService::audit(program, at)` | none | 200 `AuditReport` (public) |
 | `GET /v1/programs/{program_id}/anchors/latest` | `RegistryService::latest_anchor` | none | 200 `SignedAnchor` or 204 (public) |
 
 A duplicate tag returns 409 `registry.duplicate_registration` with
@@ -124,6 +124,7 @@ format and quota rules: `docs/wire/intent.md`.
 | --- | --- | --- | --- |
 | `GET /v1/operator/keys/{epoch}` | `OprfOperator::share_key` | none | 200 `{operator, epoch, key}` |
 | `POST /v1/operator/evaluate` | `OprfOperator::evaluate` | `intent`, `blinded` (hex, 32 bytes) | 200 `{evaluated, proof}` (hex, 32 and 64 bytes) |
+| `POST /v1/operator/evaluate-run` | `OprfOperator::evaluate_for_run` | enclave `intent` (with attestation, D-43), `blinded` | 200 `{evaluated, proof}` |
 | `POST /v1/operator/anchor-sign` | co-signing (FR-REG-09, lane L5b) | `program_id`, `epoch`, `size`, `root`, `nonce`, `consistency_proof` | 200 `{signer, signature}` |
 
 ### Operations
@@ -148,7 +149,7 @@ clients may match on. `message` is human-readable and never contains keys, refer
 The HTTP adapter maps `AppError::code()` to a status with this table. A code that is not in the table is a
 bug: the adapter returns 500 `port.internal`. D-12 fixed statuses: ErrDuplicate 409, ErrStaleEvidence 422,
 ErrAmountMismatch 422, ErrUnsupportedTls 422, ErrConflict 409, ErrInvalidTransition 409, authentication 401,
-authorization 403. All other statuses are PROVISIONAL (D-49.14).
+authorization 403. All other statuses are proposed in D-49.14 and confirmed.
 
 | Code | HTTP | Meaning |
 | --- | --- | --- |

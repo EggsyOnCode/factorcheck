@@ -18,7 +18,9 @@ No amounts, dates or identities appear in a leaf (FR-REG-07).
 
 ## Signature (D-07, D-31)
 
-`sig` is ed25519, by the registering factor's program pseudonym key (registered through `register_participant`),
+`sig` is ed25519, by the registering factor's program pseudonym key (D-49.17: a key distinct from the
+participant request-signing key, registered through `register_participant` with the program membership), produced
+by the `Signer` port of the factor's node when the leaf is built (D-42; `Leaf::signing_message`),
 over the bytes
 
 ```text

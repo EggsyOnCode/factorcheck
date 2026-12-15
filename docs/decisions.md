@@ -357,7 +357,7 @@ Decision: each source declares `paid_status_reported`. A source that does not re
 Consequences: I9, FR-REC-07, FR-SRC-04 `[AMENDED D-47]`; `testdata/scenarios/scenario.schema.json`.
 
 ## D-48: Normalization is ASCII-only  (CONFIRMED, user, 2026-12-15)
-Decision: `trim` and `uppercase` are ASCII only (other bytes unchanged). Control characters below 0x20 in references and PO numbers are rejected (`receivables.invalid_reference`). Replaces old D-S0b-16.
+Decision: `trim` and `uppercase` are ASCII only (other bytes unchanged). Control characters below 0x20 in references and PO numbers are rejected (`shared.invalid_reference`). Replaces old D-S0b-16.
 Consequences: FR-INV-02, FR-INV-03 `[AMENDED D-48]`; `docs/wire/normalization-profile.md`.
 
 ## D-49: S0b interface-freeze decisions  (CONFIRMED, user, 2026-12-15)

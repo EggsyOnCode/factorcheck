@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "factorcheck/report.schema.json",
+  "$id": "https://factorcheck.invalid/schemas/report.schema.json",
   "title": "FactorCheck scenario report (FR-SCN-03, FR-SCN-04, FR-BL-05, D-13)",
   "type": "object",
   "additionalProperties": false,

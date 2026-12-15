@@ -12,7 +12,8 @@ fn eval_with_tags(
     s: &factorcheck_domain::reconciliation::SupplierInput,
     f: &[factorcheck_domain::reconciliation::FactorInput],
 ) -> Result<Vec<factorcheck_domain::reconciliation::RunOutput>, ReconciliationError> {
-    evaluate(&FakeVerifier::default(), &params(), t, s, f, false)
+    let (verifier, s) = honest(s);
+    evaluate(&verifier, &params(), t, &s, f, false)
 }
 
 #[test]

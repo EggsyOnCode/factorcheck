@@ -41,7 +41,8 @@ pub fn rich_case() -> (SupplierInput, Vec<FactorInput>) {
 }
 
 fn eval(s: &SupplierInput, f: &[FactorInput]) -> Vec<RunOutput> {
-    evaluate(&FakeVerifier::default(), &params(), &tags(4), s, f, true).expect("evaluate")
+    let (verifier, s) = honest(s);
+    evaluate(&verifier, &params(), &tags(4), &s, f, true).expect("evaluate")
 }
 
 pub fn reversed(s: &SupplierInput, factors: &[FactorInput]) -> (SupplierInput, Vec<FactorInput>) {
@@ -102,8 +103,8 @@ fn fr_rec_10_input_order_does_not_change_outputs_or_digests() {
 #[test]
 fn fr_rec_10_the_simulated_flag_changes_every_digest() {
     let (s, f) = rich_case();
-    let real =
-        evaluate(&FakeVerifier::default(), &params(), &tags(4), &s, &f, false).expect("evaluate");
+    let (verifier, honest_s) = honest(&s);
+    let real = evaluate(&verifier, &params(), &tags(4), &honest_s, &f, false).expect("evaluate");
     let sim = eval(&s, &f);
     for (a, b) in real.iter().zip(&sim) {
         assert_eq!(a.recipient, b.recipient);

@@ -7,6 +7,7 @@ mod common;
 mod fr_alr_01_alert_entity;
 mod fr_rec_01_run_lifecycle;
 mod fr_rec_03_evidence;
+mod fr_rec_03_proven_facts;
 mod fr_rec_04_join;
 mod fr_rec_05_concentration;
 mod fr_rec_06_outputs;

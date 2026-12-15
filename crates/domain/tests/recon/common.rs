@@ -4,7 +4,7 @@
 use factorcheck_domain::reconciliation::{
     evaluate, AlertContent, CustomerSection, EvidenceItem, EvidenceVerification, FactorInput,
     InvoiceEntry, PseudonymSecret, PurchaseEntry, ReceiptEntry, ReconciliationError, RunOutput,
-    RunParams, RunPeriod, SupplierInput,
+    RunParams, RunPeriod, SupplierInput, VerifiedEvidence, VerifiedStatus,
 };
 use factorcheck_domain::shared::{
     BasisPoints, CustomerId, CustomerKind, CustomerPseudonym, Date, EvidenceGrade, EvidenceMethod,
@@ -109,22 +109,78 @@ pub fn evidence(proof: &[u8], paid_status_reported: bool) -> EvidenceItem {
     }
 }
 
-/// Fake in-enclave verifier: proof `A`, `B`, `C` verify to that grade, every other proof fails. Records calls.
+/// Fake in-enclave verifier (D-s4-l4enclavefacts-1): a proof registered in `proven` verifies to the registered
+/// facts, every other proof fails. Records calls. `honest` builds one whose facts mirror the supplier's own
+/// entries, so a test that is not about misstated facts keeps its old meaning.
 #[derive(Default)]
 pub struct FakeVerifier {
     pub calls: RefCell<Vec<Vec<u8>>>,
+    pub proven: BTreeMap<Vec<u8>, VerifiedEvidence>,
+}
+
+impl FakeVerifier {
+    /// A verifier that proves exactly `items` (proof bytes to facts).
+    pub fn proving(items: Vec<(&[u8], VerifiedEvidence)>) -> FakeVerifier {
+        FakeVerifier {
+            calls: RefCell::new(Vec::new()),
+            proven: items.into_iter().map(|(p, v)| (p.to_vec(), v)).collect(),
+        }
+    }
 }
 
 impl EvidenceVerification for FakeVerifier {
-    fn verified_grade(&self, item: &EvidenceItem) -> Result<EvidenceGrade, ReconciliationError> {
+    fn verified_evidence(
+        &self,
+        item: &EvidenceItem,
+    ) -> Result<VerifiedEvidence, ReconciliationError> {
         self.calls.borrow_mut().push(item.proof.as_slice().to_vec());
-        match item.proof.as_slice() {
-            b"A" => Ok(EvidenceGrade::A),
-            b"B" => Ok(EvidenceGrade::B),
-            b"C" => Ok(EvidenceGrade::C),
-            _ => Err(ReconciliationError::InvalidInput),
+        self.proven
+            .get(item.proof.as_slice())
+            .copied()
+            .ok_or(ReconciliationError::InvalidInput)
+    }
+}
+
+/// An honest supplier input: every item with proof `A`, `B` or `C` gets its own proof bytes and the verifier
+/// proves that grade together with the facts of the entry it backs (customer of the section, the entry's key,
+/// approved amount, status, paid amount, paid date, the item's own capture time and payment reporting). Other
+/// proofs stay as they are and fail verification.
+pub fn honest(s: &SupplierInput) -> (FakeVerifier, SupplierInput) {
+    let mut verifier = FakeVerifier::default();
+    let mut s = s.clone();
+    let mut n = 0u32;
+    for section in &mut s.customers {
+        for inv in &mut section.invoices {
+            for item in &mut inv.evidence {
+                let grade = match item.proof.as_slice() {
+                    b"A" => EvidenceGrade::A,
+                    b"B" => EvidenceGrade::B,
+                    b"C" => EvidenceGrade::C,
+                    _ => continue,
+                };
+                let proof = format!("{}|{n}", item.proof.as_slice()[0] as char).into_bytes();
+                n += 1;
+                verifier.proven.insert(
+                    proof.clone(),
+                    VerifiedEvidence {
+                        grade,
+                        captured_at: item.captured_at,
+                        customer: section.customer,
+                        invoice_key: inv.invoice_key,
+                        paid_status_reported: item.paid_status_reported,
+                        approved: inv.approved,
+                        status: Some(VerifiedStatus {
+                            status: inv.status,
+                            paid: Some(inv.paid),
+                            paid_date: inv.paid_date,
+                        }),
+                    },
+                );
+                item.proof = HexBytes::new(proof);
+            }
         }
     }
+    (verifier, s)
 }
 
 /// Invoice `n`, status Approved, grade A evidence that reports payment.
@@ -247,7 +303,8 @@ pub fn run(
     s: &SupplierInput,
     factors: &[FactorInput],
 ) -> Result<Vec<RunOutput>, ReconciliationError> {
-    evaluate(&FakeVerifier::default(), p, &tags(count), s, factors, false)
+    let (verifier, s) = honest(s);
+    evaluate(&verifier, p, &tags(count), &s, factors, false)
 }
 
 /// `run` with the default parameters; panics on error.

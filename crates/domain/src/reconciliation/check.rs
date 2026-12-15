@@ -5,11 +5,11 @@
 use super::canon::alert_json;
 use super::{
     AlertContent, AlertKind, EvidenceVerification, FactorInput, InvoiceEntry, PurchaseEntry,
-    ReconciliationError, RunOutput, RunParams, SupplierInput,
+    ReconciliationError, RunOutput, RunParams, SupplierInput, VerifiedEvidence,
 };
 use crate::shared::{
-    CustomerPseudonym, Date, InvoiceKey, Money, MoneyError, ParticipantId, PaymentState,
-    PurchaseId, RatioBucket, Tag,
+    CustomerId, CustomerPseudonym, Date, InvoiceKey, InvoiceStatus, Money, MoneyError,
+    ParticipantId, PaymentState, PurchaseId, RatioBucket, Tag,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -78,26 +78,32 @@ fn add_business_days(start: Date, count: u32, holidays: &[Date]) -> Checked<Date
     Ok(day)
 }
 
-/// An invoice that passed evidence verification.
-struct Usable<'a> {
-    invoice: &'a InvoiceEntry,
-    /// Some usable item reports payment (D-47).
+/// An invoice that passed evidence verification, with the PROVEN facts the checks use (FR-REC-03,
+/// D-s4-l4enclavefacts-2). The supplier's typed values appear only as `credited`.
+struct Usable {
+    invoice_key: InvoiceKey,
+    customer: CustomerId,
+    approved: i128,
+    status: InvoiceStatus,
+    paid: i128,
+    paid_date: Option<Date>,
+    credited: i128,
+    /// The item that gave the status reports payment (D-47).
     reported: bool,
 }
 
-struct Customer<'a> {
+struct Customer {
     pseudonym: CustomerPseudonym,
     opening: i128,
     closing: i128,
-    invoices: Vec<Usable<'a>>,
+    invoices: Vec<Usable>,
 }
 
 /// A purchase joined to a usable invoice by tag.
 struct Joined<'a> {
     factor: ParticipantId,
     purchase: &'a PurchaseEntry,
-    invoice: &'a InvoiceEntry,
-    reported: bool,
+    invoice: &'a Usable,
 }
 
 #[derive(Default)]
@@ -114,10 +120,6 @@ fn sorted(mut ids: Vec<PurchaseId>) -> Vec<PurchaseId> {
 
 fn amount(money: &Money) -> i128 {
     money.minor()
-}
-
-fn approved_of(invoice: &InvoiceEntry) -> i128 {
-    invoice.approved.as_ref().map_or(0, amount)
 }
 
 /// Rejects inconsistent inputs (D-s3-l3c-3).
@@ -173,29 +175,70 @@ fn validate(
     Ok(())
 }
 
-/// Verifies every evidence item and keeps the invoices with at least one item at the minimum grade
-/// (FR-REC-03). A failed verification ignores the item, not the run.
-fn usable_invoices<'a>(
+/// Verifies every evidence item and builds the proven view of each invoice with at least one usable item
+/// (FR-REC-03, D-s4-l4enclavefacts-2). An item is usable when it verifies, has the minimum grade, names the
+/// entry's invoice key and states amounts in the program currency. A failed verification ignores the item, not
+/// the run. Per field the newest usable item (by verified capture time) that states it wins; ties are broken on
+/// the values so the result does not depend on the order of the items.
+fn usable_invoices(
     verifier: &dyn EvidenceVerification,
     params: &RunParams,
-    invoices: &'a [InvoiceEntry],
-) -> Vec<Usable<'a>> {
+    invoices: &[InvoiceEntry],
+) -> Vec<Usable> {
+    let currency = params.roll_forward_tolerance.currency();
     let mut out = Vec::new();
     for invoice in invoices {
-        let mut usable = false;
-        let mut reported = false;
-        for item in &invoice.evidence {
-            if verifier
-                .verified_grade(item)
-                .is_ok_and(|grade| grade >= params.min_grade)
-            {
-                usable = true;
-                reported |= item.paid_status_reported;
-            }
-        }
-        if usable {
-            out.push(Usable { invoice, reported });
-        }
+        let items: Vec<VerifiedEvidence> = invoice
+            .evidence
+            .iter()
+            .filter_map(|item| verifier.verified_evidence(item).ok())
+            .filter(|v| {
+                v.grade >= params.min_grade
+                    && v.invoice_key == invoice.invoice_key
+                    && v.approved.is_none_or(|m| m.currency() == currency)
+                    && v.status
+                        .is_none_or(|s| s.paid.is_none_or(|m| m.currency() == currency))
+            })
+            .collect();
+        let Some(newest) = items.iter().max_by_key(|v| (v.captured_at, v.customer)) else {
+            continue;
+        };
+        let approved = items
+            .iter()
+            .filter(|v| v.approved.is_some())
+            .max_by_key(|v| (v.captured_at, v.approved))
+            .and_then(|v| v.approved);
+        let status = items
+            .iter()
+            .filter_map(|v| v.status.map(|s| (v, s)))
+            .max_by_key(|(v, s)| {
+                (
+                    v.captured_at,
+                    s.status.as_str(),
+                    s.paid,
+                    s.paid_date,
+                    v.paid_status_reported,
+                )
+            });
+        let (state, paid, paid_date, reported) = match status {
+            Some((v, s)) => (
+                s.status,
+                s.paid.as_ref().map_or(0, amount),
+                s.paid_date,
+                v.paid_status_reported,
+            ),
+            None => (InvoiceStatus::Unknown, 0, None, false),
+        };
+        out.push(Usable {
+            invoice_key: invoice.invoice_key,
+            customer: newest.customer,
+            approved: approved.as_ref().map_or(0, amount),
+            status: state,
+            paid,
+            paid_date,
+            credited: amount(&invoice.credited),
+            reported,
+        });
     }
     out
 }
@@ -221,16 +264,46 @@ pub(super) fn run(
 ) -> Checked<Vec<RunOutput>> {
     validate(params, tags, supplier, factors)?;
 
-    let customers: Vec<Customer> = supplier
+    // Invoices belong to the customer their proof names, not the section they were filed in (D-s4-l4enclavefacts-2):
+    // an invoice stays in its section when that is its proven customer, else it moves to the first section of
+    // that customer, else to a customer without a claimed section (opening and closing zero).
+    let pseudonym_of =
+        |c: &CustomerId| CustomerPseudonym::derive(supplier.pseudonym_secret.as_bytes(), c);
+    let mut customers: Vec<Customer> = supplier
         .customers
         .iter()
         .map(|c| Customer {
-            pseudonym: CustomerPseudonym::derive(supplier.pseudonym_secret.as_bytes(), &c.customer),
+            pseudonym: pseudonym_of(&c.customer),
             opening: amount(&c.opening_receivable),
             closing: amount(&c.closing_receivable),
-            invoices: usable_invoices(verifier, params, &c.invoices),
+            invoices: Vec::new(),
         })
         .collect();
+    let mut extra: BTreeMap<CustomerId, Vec<Usable>> = BTreeMap::new();
+    for (index, section) in supplier.customers.iter().enumerate() {
+        for usable in usable_invoices(verifier, params, &section.invoices) {
+            let home = if usable.customer == section.customer {
+                Some(index)
+            } else {
+                supplier
+                    .customers
+                    .iter()
+                    .position(|c| c.customer == usable.customer)
+            };
+            match home.and_then(|i| customers.get_mut(i)) {
+                Some(customer) => customer.invoices.push(usable),
+                None => extra.entry(usable.customer).or_default().push(usable),
+            }
+        }
+    }
+    for (customer, invoices) in extra {
+        customers.push(Customer {
+            pseudonym: pseudonym_of(&customer),
+            opening: 0,
+            closing: 0,
+            invoices,
+        });
+    }
 
     let mut joins: Vec<Vec<Joined>> = Vec::new();
     for customer in &customers {
@@ -238,12 +311,11 @@ pub(super) fn run(
         for factor in factors {
             for purchase in &factor.purchases {
                 for usable in &customer.invoices {
-                    if tags.get(&usable.invoice.invoice_key) == Some(&purchase.tag) {
+                    if tags.get(&usable.invoice_key) == Some(&purchase.tag) {
                         joined.push(Joined {
                             factor: factor.participant,
                             purchase,
-                            invoice: usable.invoice,
-                            reported: usable.reported,
+                            invoice: usable,
                         });
                     }
                 }
@@ -331,11 +403,7 @@ fn check_customer(
     // I8: advanced amount against the customer-approved, unpaid amount.
     let mut approved_unpaid = 0i128;
     for usable in &customer.invoices {
-        let invoice = usable.invoice;
-        let open = sub(
-            sub(approved_of(invoice), amount(&invoice.paid))?,
-            amount(&invoice.credited),
-        )?;
+        let open = sub(sub(usable.approved, usable.paid)?, usable.credited)?;
         approved_unpaid = add(approved_unpaid, open.max(0))?;
     }
     if outstanding > approved_unpaid {
@@ -362,7 +430,7 @@ fn check_customer(
     let mut early: BTreeMap<ParticipantId, Vec<PurchaseId>> = BTreeMap::new();
     for j in joined {
         let id = j.purchase.purchase_id;
-        match j.invoice.status.payment_state(j.reported) {
+        match j.invoice.status.payment_state(j.invoice.reported) {
             PaymentState::Paid => match j.invoice.paid_date {
                 None => unknown.entry(j.factor).or_default().push(id),
                 Some(paid_date) => {
@@ -371,14 +439,12 @@ fn check_customer(
                         params.remittance_window_business_days,
                         &params.holidays,
                     )?;
-                    let approved = approved_of(j.invoice);
+                    let approved = j.invoice.approved;
                     if end > supplier.period.end || approved == 0 {
                         continue;
                     }
-                    let attributable = div_ceil(
-                        mul(amount(&j.invoice.paid), amount(&j.purchase.face))?,
-                        approved,
-                    )?;
+                    let attributable =
+                        div_ceil(mul(j.invoice.paid, amount(&j.purchase.face))?, approved)?;
                     let mut received = 0i128;
                     for r in &j.purchase.receipts {
                         if r.date >= paid_date && r.date <= end {
@@ -447,13 +513,9 @@ fn check_customer(
     // I10: receivables roll-forward.
     let mut net = 0i128;
     for usable in &customer.invoices {
-        let invoice = usable.invoice;
         net = add(
             net,
-            sub(
-                sub(approved_of(invoice), amount(&invoice.paid))?,
-                amount(&invoice.credited),
-            )?,
+            sub(sub(usable.approved, usable.paid)?, usable.credited)?,
         )?;
     }
     let computed = add(customer.opening, net)?;

@@ -19,7 +19,7 @@ use factorcheck_config::Grade;
 use factorcheck_domain::reconciliation::{Alert, RunParams};
 use factorcheck_domain::shared::{
     BasisPoints, CustomerId, Ed25519PublicKey, EvidenceGrade, FreshnessLimit, Instant, InvoiceKey,
-    KeyEpoch, Money, Nonce, ParticipantId, ProgramId, RunId, Tag,
+    KeyEpoch, Money, Nonce, ParticipantId, ProgramId, RunId, SourceType, Tag,
 };
 use factorcheck_enclave::{derive_keypair, Engine, EngineConfig, HpkeOpener, HpkeSealer, Parts};
 use factorcheck_http::{Api, HttpResponse, Server};
@@ -245,6 +245,8 @@ fn sources(
                 verifier: PresentationVerifier::new(portal.fact_mapping(customer, currency), roots),
                 host: portal.host.clone(),
                 fields: portal.fields.keys().cloned().collect(),
+                source_type: SourceType::CustomerPortal,
+                paid_status_reported: portal.paid_status_reported,
             },
         );
         sources.insert(
@@ -451,6 +453,7 @@ impl Node {
                     verifier: a.verifier.clone(),
                     clock: clock_ref.clone(),
                     freshness,
+                    profiles: a.profiles.clone(),
                 },
                 proxy: HttpProxy {
                     operators: a.operator_addrs.map(HttpOperator::new),

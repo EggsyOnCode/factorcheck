@@ -212,6 +212,7 @@ const APP: &str = "crates/app";
 const CONFIG: &str = "crates/config";
 const ENCLAVE: &str = "crates/enclave";
 const THRESHOLD: &str = "crates/voprf-threshold";
+const HPKE: &str = "hpke";
 const TESTKIT: &str = "crates/testkit";
 
 fn is_adapter(dir: &str) -> bool {
@@ -238,6 +239,8 @@ const ENCLAVE_EXTERNAL: &[&str] = &[
     "rand_core",
     "getrandom",
     "aws-nitro-enclaves-nsm-api",
+    // D-41 CONFIRMED: the one HPKE crate (sealing outputs, opening inputs).
+    "hpke",
     // SRS 6.3 rule 4: the vsock transport is the enclave's only I/O.
     "vsock",
     "tokio-vsock",
@@ -250,6 +253,9 @@ const THRESHOLD_ALLOWED: &[&str] = &[
     "zeroize",
     "thiserror",
 ];
+
+/// Suite crates that may appear in the enclave only below the `hpke` edge (D-41 CONFIRMED).
+const HPKE_OWN_DEPS: &[&str] = &["x25519-dalek", "chacha20poly1305", "hkdf"];
 
 /// Networking crates the enclave, domain and threshold crates must never reach over normal edges (SRS 6.3
 /// rule 4). The vsock transport and tokio are not listed.
@@ -395,7 +401,8 @@ pub fn check_all(g: &Graph) -> Vec<Violation> {
             if kind == Kind::Normal && dep.dir.as_deref() == Some(TESTKIT) {
                 out.insert(violation(Rule::TestkitDevOnly, &p.name, &dep.name));
             }
-            if dep.dir.is_none() && is_unapproved_crypto(&dep.name) {
+            let enclave_hpke = dir == ENCLAVE && dep.name == HPKE;
+            if dep.dir.is_none() && !enclave_hpke && is_unapproved_crypto(&dep.name) {
                 out.insert(violation(Rule::CryptoAllowlist, &p.name, &dep.name));
             }
         }
@@ -444,15 +451,45 @@ fn reachable_normal(g: &Graph, start: usize) -> Vec<usize> {
 }
 
 /// Transitive check: no networking crate and no unapproved crypto crate over normal edges.
-fn transitive_rule(g: &Graph, start: usize, rule: Rule, out: &mut BTreeSet<Violation>) {
+fn transitive_rule(
+    g: &Graph,
+    start: usize,
+    rule: Rule,
+    skip_hpke_subtree: bool,
+    out: &mut BTreeSet<Violation>,
+) {
+    let skipped = if skip_hpke_subtree {
+        hpke_subtree_only(g, start)
+    } else {
+        BTreeSet::new()
+    };
     for to in reachable_normal(g, start) {
         let dep = &g.pkgs[to];
+        if skipped.contains(&to) {
+            continue;
+        }
         if dep.dir.is_none()
             && (NETWORKING.contains(&dep.name.as_str()) || is_unapproved_crypto(&dep.name))
         {
             out.insert(violation(rule, &g.pkgs[start].name, &dep.name));
         }
     }
+}
+
+/// Packages reachable from `start` only through an external `hpke` package (not by any walk that avoids it).
+fn hpke_subtree_only(g: &Graph, start: usize) -> BTreeSet<usize> {
+    let mut seen = BTreeSet::from([start]);
+    let mut queue = VecDeque::from([start]);
+    while let Some(i) = queue.pop_front() {
+        for &(to, kind) in &g.pkgs[i].deps {
+            let is_hpke = g.pkgs[to].dir.is_none() && g.pkgs[to].name == HPKE;
+            if kind == Kind::Normal && !is_hpke && seen.insert(to) {
+                queue.push_back(to);
+            }
+        }
+    }
+    let all: BTreeSet<usize> = reachable_normal(g, start).into_iter().collect();
+    all.difference(&seen).copied().collect()
 }
 
 fn domain_rule(g: &Graph, i: usize, out: &mut BTreeSet<Violation>) {
@@ -470,7 +507,7 @@ fn domain_rule(g: &Graph, i: usize, out: &mut BTreeSet<Violation>) {
             out.insert(violation(Rule::DomainAllowlist, &p.name, &dep.name));
         }
     }
-    transitive_rule(g, i, Rule::DomainAllowlist, out);
+    transitive_rule(g, i, Rule::DomainAllowlist, false, out);
 }
 
 fn app_rule(g: &Graph, app: usize, out: &mut BTreeSet<Violation>) {
@@ -503,7 +540,23 @@ fn enclave_rule(g: &Graph, enclave: usize, out: &mut BTreeSet<Violation>) {
             out.insert(violation(Rule::EnclaveIsolation, &p.name, &dep.name));
         }
     }
-    transitive_rule(g, enclave, Rule::EnclaveIsolation, out);
+    // The hpke edge is exempt for its own dependency set only: it is not followed by the general walk and
+    // is walked separately, accepting just `HPKE_OWN_DEPS` there.
+    transitive_rule(g, enclave, Rule::EnclaveIsolation, true, out);
+    for to in reachable_normal(g, enclave) {
+        if g.pkgs[to].dir.is_none() && g.pkgs[to].name == HPKE {
+            for sub in reachable_normal(g, to) {
+                let dep = &g.pkgs[sub];
+                if dep.dir.is_none()
+                    && (NETWORKING.contains(&dep.name.as_str())
+                        || (is_unapproved_crypto(&dep.name)
+                            && !HPKE_OWN_DEPS.contains(&dep.name.as_str())))
+                {
+                    out.insert(violation(Rule::EnclaveIsolation, &p.name, &dep.name));
+                }
+            }
+        }
+    }
 }
 
 fn threshold_rule(g: &Graph, i: usize, out: &mut BTreeSet<Violation>) {
@@ -516,7 +569,7 @@ fn threshold_rule(g: &Graph, i: usize, out: &mut BTreeSet<Violation>) {
             out.insert(violation(Rule::ThresholdMinimal, &p.name, &dep.name));
         }
     }
-    transitive_rule(g, i, Rule::ThresholdMinimal, out);
+    transitive_rule(g, i, Rule::ThresholdMinimal, false, out);
 }
 
 // ---- source rules --------------------------------------------------------------------------------

@@ -7,6 +7,13 @@ publish.workspace = true
 
 [dependencies]
 factorcheck-domain = { path = "../domain" }
+# D-51: fake Nitro attestation document generator (test support). p384 is approved for this crate and for
+# crates/adapters/enclave-host only. testkit is a dev-dependency of every consumer (archtest TestkitDevOnly).
+p384 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
+x509-cert = { version = "0.2", features = ["builder", "pem"] }
+ciborium = "0.2"
+ed25519-dalek = "2"
+sha2 = { version = "0.10", features = ["oid"] }
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }

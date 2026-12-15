@@ -10,7 +10,8 @@ fn args(items: &[&str]) -> Vec<String> {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("fr-scn-01-recorder-{}-{name}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("fr-scn-01-recorder-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }
@@ -36,7 +37,8 @@ fn fr_scn_01_recorder_init_writes_the_ca_portal_certificate_and_notary_key() {
     let dir = scratch("init");
     assert_eq!(run(&args(&["init", dir.to_str().expect("utf8")])), 0);
     for name in ["ca.pem", "portal-cert.pem", "portal-key.pem", "notary.pub"] {
-        let text = std::fs::read_to_string(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let text =
+            std::fs::read_to_string(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(!text.trim().is_empty(), "{name}");
     }
     let key = std::fs::read_to_string(dir.join("notary.pub")).expect("key");
@@ -66,11 +68,36 @@ fn fr_scn_01_recorder_record_rejects_bad_fields_and_a_clock_that_is_not_the_inst
     // wrong number of fields
     assert_eq!(run(&args(&["record", d, "1", "INV-1"])), 1);
     // unparsable numbers
-    assert_eq!(run(&args(&["record", d, "x", "INV-1", "PO-1", "approved", "100", "-"])), 1);
-    assert_eq!(run(&args(&["record", d, "1", "INV-1", "PO-1", "approved", "x", "-"])), 1);
+    assert_eq!(
+        run(&args(&[
+            "record", d, "x", "INV-1", "PO-1", "approved", "100", "-"
+        ])),
+        1
+    );
+    assert_eq!(
+        run(&args(&[
+            "record", d, "1", "INV-1", "PO-1", "approved", "x", "-"
+        ])),
+        1
+    );
     // a system clock that does not read the presentation's instant is refused: run under faketime
-    assert_eq!(run(&args(&["record", d, "1772445600", "INV-1", "PO-1", "approved", "100000", "-"])), 1);
-    assert!(!dir.exists(), "nothing is written when the clock check fails");
+    assert_eq!(
+        run(&args(&[
+            "record",
+            d,
+            "1772445600",
+            "INV-1",
+            "PO-1",
+            "approved",
+            "100000",
+            "-"
+        ])),
+        1
+    );
+    assert!(
+        !dir.exists(),
+        "nothing is written when the clock check fails"
+    );
 }
 
 #[test]
@@ -82,7 +109,10 @@ fn fr_scn_01_recorder_record_runs_the_real_prover_and_writes_the_records() {
     let mut recorded = false;
     for _ in 0..3 {
         let at = now_secs().to_string();
-        if run(&args(&["record", d, &at, "INV-0001", "PO-1", "approved", "100000", "-"])) == 0 {
+        if run(&args(&[
+            "record", d, &at, "INV-0001", "PO-1", "approved", "100000", "-",
+        ])) == 0
+        {
             recorded = true;
             break;
         }
@@ -96,7 +126,8 @@ fn fr_scn_01_recorder_record_runs_the_real_prover_and_writes_the_records() {
         .collect();
     assert_eq!(pages.len(), 1, "{pages:?}");
     let records: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join(&pages[0])).expect("read")).expect("json");
+        serde_json::from_str(&std::fs::read_to_string(dir.join(&pages[0])).expect("read"))
+            .expect("json");
     assert_eq!(records[0]["evidence"]["method"], "zk_tls_presentation");
     assert_eq!(records[0]["fact"]["approved_amount"]["minor"], "100000");
     let _ = std::fs::remove_dir_all(&dir);

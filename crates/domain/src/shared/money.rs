@@ -1,6 +1,6 @@
 //! Money (SRS 1.4, 3.3; D-01, NFR-03). Integer minor units in an i128, never a float.
 
-use super::{BasisPoints, Currency, MoneyError, Rounding};
+use super::{BasisPoints, Currency, MoneyError, Rounding, BASIS_POINTS_MAX};
 use serde::{Deserialize, Serialize};
 
 /// Wire form of money: `minor` is a decimal string because an i128 does not fit a JSON number
@@ -9,6 +9,19 @@ use serde::{Deserialize, Serialize};
 struct MoneyWire {
     currency: Currency,
     minor: String,
+}
+
+/// `numerator / denominator` for a non-negative numerator and positive denominator, rounded as asked.
+fn div_round(numerator: i128, denominator: i128, rounding: Rounding) -> Result<i128, MoneyError> {
+    if denominator == 0 {
+        return Err(MoneyError::DivisionByZero);
+    }
+    let quotient = numerator / denominator;
+    match rounding {
+        Rounding::Down => Ok(quotient),
+        Rounding::Up if numerator % denominator == 0 => Ok(quotient),
+        Rounding::Up => quotient.checked_add(1).ok_or(MoneyError::Overflow),
+    }
 }
 
 /// Non-negative amount in minor units with its currency (D-01). Checked arithmetic only; a currency
@@ -22,13 +35,16 @@ pub struct Money {
 
 impl Money {
     /// Fails with `MoneyError::Negative` for a negative amount (D-01).
-    pub fn new(_minor: i128, _currency: Currency) -> Result<Money, MoneyError> {
-        todo!("L1a: SRS 3.3 Money (D-01)")
+    pub fn new(minor: i128, currency: Currency) -> Result<Money, MoneyError> {
+        if minor < 0 {
+            return Err(MoneyError::Negative);
+        }
+        Ok(Money { minor, currency })
     }
 
     /// USD shorthand for [`Money::new`].
-    pub fn usd(_minor: i128) -> Result<Money, MoneyError> {
-        todo!("L1a: SRS 3.3 Money (D-01)")
+    pub fn usd(minor: i128) -> Result<Money, MoneyError> {
+        Money::new(minor, Currency::Usd)
     }
 
     /// Amount in minor units (cents).
@@ -42,39 +58,75 @@ impl Money {
     }
 
     /// Sum; `CurrencyMismatch` or `Overflow` on failure.
-    pub fn checked_add(&self, _other: &Money) -> Result<Money, MoneyError> {
-        todo!("L1a: NFR-03")
+    pub fn checked_add(&self, other: &Money) -> Result<Money, MoneyError> {
+        self.same_currency(other)?;
+        let sum = self
+            .minor
+            .checked_add(other.minor)
+            .ok_or(MoneyError::Overflow)?;
+        Money::new(sum, self.currency)
     }
 
     /// Difference; `Negative` when `other` exceeds `self`.
-    pub fn checked_sub(&self, _other: &Money) -> Result<Money, MoneyError> {
-        todo!("L1a: NFR-03")
+    pub fn checked_sub(&self, other: &Money) -> Result<Money, MoneyError> {
+        self.same_currency(other)?;
+        let diff = self
+            .minor
+            .checked_sub(other.minor)
+            .ok_or(MoneyError::Overflow)?;
+        Money::new(diff, self.currency)
     }
 
     /// Difference clamped at zero (used by ApprovedUnpaid, SRS 3.2: "never negative").
-    pub fn saturating_sub(&self, _other: &Money) -> Result<Money, MoneyError> {
-        todo!("L1a: SRS 3.2 ApprovedUnpaid")
+    pub fn saturating_sub(&self, other: &Money) -> Result<Money, MoneyError> {
+        self.same_currency(other)?;
+        Money::new((self.minor - other.minor).max(0), self.currency)
     }
 
     /// Signed difference `self - other` (D-01 separate signed type).
-    pub fn signed_diff(&self, _other: &Money) -> Result<SignedMoney, MoneyError> {
-        todo!("L1a: D-01")
+    pub fn signed_diff(&self, other: &Money) -> Result<SignedMoney, MoneyError> {
+        self.same_currency(other)?;
+        let diff = self
+            .minor
+            .checked_sub(other.minor)
+            .ok_or(MoneyError::Overflow)?;
+        Ok(SignedMoney::new(diff, self.currency))
     }
 
     /// `self * bp / 10 000` with the given rounding; FR-FIN-05 uses `Rounding::Down` (D-01).
-    pub fn mul_bp(&self, _bp: BasisPoints, _rounding: Rounding) -> Result<Money, MoneyError> {
-        todo!("L1a: FR-FIN-05 (D-01)")
+    pub fn mul_bp(&self, bp: BasisPoints, rounding: Rounding) -> Result<Money, MoneyError> {
+        let product = self
+            .minor
+            .checked_mul(i128::from(bp.get()))
+            .ok_or(MoneyError::Overflow)?;
+        let quotient = div_round(product, i128::from(BASIS_POINTS_MAX), rounding)?;
+        Money::new(quotient, self.currency)
     }
 
     /// `self * numerator / denominator` with the given rounding, in checked i128. Attributable paid amount
     /// is `paid.prorate(face, approved, Up)` (D-01, I9). `DivisionByZero` when the denominator is zero.
     pub fn prorate(
         &self,
-        _numerator: &Money,
-        _denominator: &Money,
-        _rounding: Rounding,
+        numerator: &Money,
+        denominator: &Money,
+        rounding: Rounding,
     ) -> Result<Money, MoneyError> {
-        todo!("L1a: I9 (D-01)")
+        self.same_currency(numerator)?;
+        self.same_currency(denominator)?;
+        let product = self
+            .minor
+            .checked_mul(numerator.minor)
+            .ok_or(MoneyError::Overflow)?;
+        let quotient = div_round(product, denominator.minor, rounding)?;
+        Money::new(quotient, self.currency)
+    }
+
+    fn same_currency(&self, other: &Money) -> Result<(), MoneyError> {
+        if self.currency == other.currency {
+            Ok(())
+        } else {
+            Err(MoneyError::CurrencyMismatch)
+        }
     }
 }
 

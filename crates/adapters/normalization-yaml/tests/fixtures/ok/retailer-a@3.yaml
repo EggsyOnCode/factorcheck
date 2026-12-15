@@ -1,0 +1,9 @@
+customer_id: "E123456789"
+version: 3
+transforms:
+  - op: trim
+  - op: uppercase
+  - op: strip_leading_zeros
+  - op: remove_separators
+  - op: regex_replace
+    args: ["^INV", ""]

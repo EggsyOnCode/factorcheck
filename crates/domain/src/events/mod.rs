@@ -5,6 +5,7 @@
 //! delivered after commit, in order, at least once (D-14); a domain method never dispatches. Identifiers
 //! are derived deterministically (D-49.2, NFR-02).
 
+use crate::shared::EVENT_ID_DOMAIN;
 use crate::shared::{CustomerPseudonym, RejectReason};
 use crate::shared::{
     EventId, EvidenceGrade, EvidenceId, EvidenceRejection, Instant, InvoiceKey, InvoiceStatus,
@@ -12,6 +13,7 @@ use crate::shared::{
     PurchaseOutcome, RatioBucket, RunId, Tag, TreeSize,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 /// Which aggregate an event belongs to (SRS 3.4 "aggregate ID").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,12 +51,51 @@ impl Event {
     /// `SHA-256(EVENT_ID_DOMAIN || aggregate || sequence || payload kind)`; `sequence` is the aggregate's
     /// version plus the index of the event in the batch, so replays and reruns give identical IDs (NFR-02).
     pub fn new(
-        _aggregate: AggregateId,
-        _sequence: u64,
-        _occurred_at: Instant,
-        _payload: EventPayload,
+        aggregate: AggregateId,
+        sequence: u64,
+        occurred_at: Instant,
+        payload: EventPayload,
     ) -> Event {
-        todo!("L1a: SRS 3.4 (NFR-02, D-49.2)")
+        let mut hasher = Sha256::new();
+        hasher.update(EVENT_ID_DOMAIN.as_bytes());
+        match &aggregate {
+            AggregateId::Invoice { program, key } => {
+                hasher.update([0x01]);
+                hasher.update(program.as_bytes());
+                hasher.update(key.as_bytes());
+            }
+            AggregateId::Evidence(id) => {
+                hasher.update([0x02]);
+                hasher.update(id.as_bytes());
+            }
+            AggregateId::Purchase(id) => {
+                hasher.update([0x03]);
+                hasher.update(id.as_bytes());
+            }
+            AggregateId::TagLog(id) => {
+                hasher.update([0x04]);
+                hasher.update(id.as_bytes());
+            }
+            AggregateId::Run(id) => {
+                hasher.update([0x05]);
+                hasher.update(id.as_bytes());
+            }
+            AggregateId::Program(id) => {
+                hasher.update([0x06]);
+                hasher.update(id.as_bytes());
+            }
+        }
+        hasher.update(sequence.to_be_bytes());
+        hasher.update(payload.name().as_bytes());
+        let digest = hasher.finalize();
+        let mut id = [0u8; EventId::LEN];
+        id.copy_from_slice(&digest[..EventId::LEN]);
+        Event {
+            id: EventId::from_bytes(id),
+            aggregate,
+            occurred_at,
+            payload,
+        }
     }
 
     /// Event identifier.

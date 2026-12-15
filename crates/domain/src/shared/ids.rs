@@ -4,7 +4,7 @@
 //! the application derives them deterministically from the command that creates the aggregate (NFR-02,
 //! NFR-07), see D-49.2 and `docs/wire/encoding.md` (identifier derivation).
 
-use super::DomainError;
+use super::{DomainError, MAX_REFERENCE_BYTES};
 
 fixed_bytes! {
     /// Program identifier; 32 bytes so it is also the `bytes32 programId` of the LogAnchor contract
@@ -94,12 +94,15 @@ impl HexBytes {
 
     /// Lowercase hex, twice the byte length.
     pub fn to_hex(&self) -> String {
-        todo!("L1a: SRS 3.3 value objects")
+        super::encode_hex(&self.0)
     }
 
     /// Parses lowercase or uppercase hex of even length.
-    pub fn from_hex(_text: &str) -> Result<HexBytes, DomainError> {
-        todo!("L1a: SRS 3.3 value objects")
+    pub fn from_hex(text: &str) -> Result<HexBytes, DomainError> {
+        if !text.len().is_multiple_of(2) {
+            return Err(DomainError::InvalidLength);
+        }
+        Ok(HexBytes(super::decode_hex(text)?))
     }
 }
 
@@ -152,8 +155,11 @@ pub struct SourceId(String);
 
 impl SourceId {
     /// Validates non-empty and at most `MAX_REFERENCE_BYTES`.
-    pub fn new(_text: &str) -> Result<Self, crate::shared::DomainError> {
-        todo!("L1a: FR-SRC-01")
+    pub fn new(text: &str) -> Result<Self, crate::shared::DomainError> {
+        if text.is_empty() || text.len() > MAX_REFERENCE_BYTES {
+            return Err(DomainError::InvalidReference);
+        }
+        Ok(SourceId(text.to_string()))
     }
 
     /// The identifier text.

@@ -1,0 +1,4 @@
+customer_id: "E123456789"
+version: 1
+transforms:
+  - op: trim

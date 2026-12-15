@@ -25,8 +25,11 @@ pub struct FreshnessLimit {
 
 impl FreshnessLimit {
     /// Fails with `InvalidValue` for zero.
-    pub fn from_secs(_secs: u64) -> Result<FreshnessLimit, DomainError> {
-        todo!("L1a: I2")
+    pub fn from_secs(secs: u64) -> Result<FreshnessLimit, DomainError> {
+        if secs == 0 {
+            return Err(DomainError::InvalidValue);
+        }
+        Ok(FreshnessLimit { secs })
     }
 
     /// Limit in seconds.

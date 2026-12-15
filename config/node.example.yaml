@@ -1,0 +1,44 @@
+# FactorCheck node, example configuration (FR-API-01, D-s4-l4node-2). Copy it, replace every placeholder and keep
+# the real file out of version control: it names key material.
+#
+# Start with: factorcheck serve --config node.yaml
+# Relative paths resolve against the directory of this file.
+
+# The API binds to loopback only; put a TLS-terminating proxy in front of it for anything else.
+listen: 127.0.0.1:8080
+
+core:
+  features:
+    # The dev dealer is test-only (D-08): it holds the whole operator key in one process. Never enable it for a
+    # real deployment; give each operator its own share under `operators.shares` instead.
+    dev_dealer: false
+    # The enclave is simulated until Stage 7; the node refuses to start without this acknowledgement.
+    accept_simulated_enclave: true
+
+adapters_dir: config/adapters
+normalization_dir: config/normalization
+
+zktls:
+  # Required, never defaulted: the PEM file with the trusted root certificates of the source portals.
+  trusted_roots_pem_file: trusted-roots.pem
+  # Required, never defaulted: the notary's ed25519 public key, 64 hex characters (placeholder below).
+  notary_key: 0000000000000000000000000000000000000000000000000000000000000000
+  notary_addr: 127.0.0.1:7047
+
+# One entry per source adapter in adapters_dir. The environment variable named by credentials_env holds a JSON
+# array of [header, value] pairs; credentials never appear in this file.
+sources: []
+
+operators:
+  epoch: 1
+  # Placeholders: replace with the three operators' key shares (64 hex characters each).
+  shares:
+    - { index: 1, share: 0000000000000000000000000000000000000000000000000000000000000001 }
+    - { index: 2, share: 0000000000000000000000000000000000000000000000000000000000000002 }
+    - { index: 3, share: 0000000000000000000000000000000000000000000000000000000000000003 }
+
+# Optional JSON file mapping a participant id to the ed25519 seed of the factor node this process signs for.
+# signers_file: signers.json
+
+scheduler:
+  tick_millis: 1000

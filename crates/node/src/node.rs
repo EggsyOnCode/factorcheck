@@ -1,0 +1,702 @@
+//! The running node: composition of the application, the operators, the enclave, the verifiers and the
+//! sources, and the HTTP API on top (D-s4-l4node-1 to -8).
+
+use crate::config::{NodeConfig, ShareSource};
+use crate::infra::{
+    locked, ClockRef, MemNonces, MemProofs, PromMetrics, SharedStore, StoredKeys,
+    UnconfiguredAnchor,
+};
+use crate::operators::HttpOperator;
+use crate::rng::{derive, SeededRng};
+use crate::verify::{
+    EnclaveVerification, HttpProxy, Route, RoutedVerifier, SimulatedOnlyAttestation,
+};
+use crate::NodeError;
+use ed25519_dalek::SigningKey;
+use factorcheck_alertsink::RecordingSink;
+use factorcheck_app::{App, AppDeps, LogSink, Scheduler};
+use factorcheck_config::Grade;
+use factorcheck_domain::reconciliation::{Alert, RunParams};
+use factorcheck_domain::shared::{
+    BasisPoints, CustomerId, Ed25519PublicKey, EvidenceGrade, FreshnessLimit, InvoiceKey, KeyEpoch,
+    Money, ParticipantId, ProgramId, Tag,
+};
+use factorcheck_enclave::{derive_keypair, Engine, EngineConfig, HpkeOpener, HpkeSealer, Parts};
+use factorcheck_http::{Api, HttpResponse, Server};
+use factorcheck_membus::MemBus;
+use factorcheck_memstore::MemStore;
+use factorcheck_operator::{http::handle, KeyShare, Operator, OperatorConfig};
+use factorcheck_ports::{
+    AppError, Clock, FetchScope, IntentToken, OperatorIndex, OprfOperator, ReconciliationEnclave,
+    SharePublicKey, Signer, SourceAdapter, SourceError, SourceRecord, TagLogStore,
+};
+use factorcheck_simenclave::SimEnclave;
+use factorcheck_src_portal::{PortalAdapter, PortalConfig, PortalRuntime};
+use factorcheck_taglog::MemTagLog;
+use factorcheck_voprf_client::{derive_tag, Intent, OperatorEndpoint, TagError};
+use factorcheck_zktls::PresentationVerifier;
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+/// Everything injected into a node (nothing here is read from the environment by the library, apart from the
+/// variables a source names in its own `credentials_env`).
+pub struct NodeRuntime {
+    /// The only time source (D-33): the app, the API, the operators and the enclave all read it.
+    pub clock: Arc<dyn Clock + Send + Sync>,
+    /// The factors' nodes: one `Signer` per factor, keyed by `ParticipantId` (D-42).
+    pub signers: BTreeMap<ParticipantId, Arc<dyn Signer + Send + Sync>>,
+    /// Seed of every random choice the node makes (blinding, operator nonces, enclave and HPKE keys). Equal
+    /// seeds, clocks and inputs give equal observable output (NFR-02).
+    pub rng_seed: [u8; 32],
+    /// Structured logs of the application (NFR-12, NFR-05).
+    pub logs: Arc<dyn LogSink + Send + Sync>,
+    /// Where startup warnings go (the test-only dealer warning, simulated-enclave notice, anchor status);
+    /// `bin/factorcheck` passes stderr.
+    pub warnings: Box<dyn Write + Send>,
+    /// Directory against which relative paths of the configuration are resolved.
+    pub base_dir: PathBuf,
+}
+
+/// State of the anchor publisher (FR-REG-09, Stage 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnchorStatus {
+    /// No anchor publisher is configured; the node says so at startup and in [`NodeStatus`].
+    Unconfigured,
+}
+
+/// A snapshot of what the node is running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeStatus {
+    /// Where the HTTP API listens.
+    pub api_addr: SocketAddr,
+    /// Operator services currently answering (0 to 3).
+    pub operators_up: usize,
+    /// True when the key shares came from the test-only dealer.
+    pub dev_dealer: bool,
+    /// True: this node always runs the simulated enclave until Stage 7.
+    pub simulated_enclave: bool,
+    /// Anchor publisher state.
+    pub anchor: AnchorStatus,
+}
+
+/// A source adapter's configuration; the adapter is built per fetch because it owns a boxed clock.
+struct Source {
+    config: PortalConfig,
+    runtime: PortalRuntime,
+}
+
+/// The background scheduler thread and the channel that stops it.
+struct Ticker {
+    stop: Sender<()>,
+    handle: JoinHandle<()>,
+}
+
+/// A running node: the HTTP API and three operator services bound to loopback ports.
+pub struct Node {
+    api: Server,
+    operators: [Mutex<Option<Server>>; 3],
+    operator_addrs: [SocketAddr; 3],
+    share_keys: [SharePublicKey; 3],
+    epoch: KeyEpoch,
+    app: Arc<App<SharedStore>>,
+    clock: ClockRef,
+    sink: RecordingSink,
+    sources: BTreeMap<String, Source>,
+    client_rng: Mutex<SeededRng>,
+    dev_dealer: bool,
+    ticker: Option<Ticker>,
+}
+
+const SIMULATED_NOTICE: &str =
+    "NOTICE: the enclave is simulated (test-only attestation); every run output is marked simulated.";
+const ANCHOR_NOTICE: &str =
+    "NOTICE: no anchor publisher is configured; log roots are not anchored on chain until Stage 5.";
+
+fn resolve(base: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    }
+}
+
+fn read_file(path: &Path) -> Result<String, NodeError> {
+    std::fs::read_to_string(path)
+        .map_err(|e| NodeError::Io(format!("{}: {}", path.display(), e.kind())))
+}
+
+fn config_error(key: &str, reason: &str) -> NodeError {
+    NodeError::Config(format!("{key}: {reason}"))
+}
+
+/// The three key shares: dealt by the test-only dealer (flag required) or given explicitly.
+fn key_shares(
+    config: &NodeConfig,
+    warnings: &mut dyn Write,
+) -> Result<([KeyShare; 3], bool), NodeError> {
+    match &config.shares {
+        ShareSource::Dealer { whole_key, seed } => {
+            if !config.core().features.dev_dealer {
+                return Err(NodeError::DevDealerNotEnabled);
+            }
+            Ok((deal(whole_key, seed, warnings)?, true))
+        }
+        ShareSource::Shares(shares) => {
+            let build = |i: usize| {
+                KeyShare::from_bytes(OperatorIndex(i as u8 + 1), shares[i])
+                    .map_err(|_| config_error("operators.shares", "not a valid key share"))
+            };
+            Ok(([build(0)?, build(1)?, build(2)?], false))
+        }
+    }
+}
+
+#[cfg(feature = "dev-dealer")]
+fn deal(
+    whole_key: &[u8; 32],
+    seed: &[u8; 32],
+    warnings: &mut dyn Write,
+) -> Result<[KeyShare; 3], NodeError> {
+    let _ = writeln!(warnings, "{}", factorcheck_operator::dealer::DEALER_WARNING);
+    let mut rng = SeededRng::new(seed, "dealer");
+    factorcheck_operator::dealer::deal_2_of_3(whole_key, &mut rng)
+        .map_err(|_| config_error("operators.dev_dealer.whole_key", "not a valid key"))
+}
+
+#[cfg(not(feature = "dev-dealer"))]
+fn deal(
+    _whole_key: &[u8; 32],
+    _seed: &[u8; 32],
+    warnings: &mut dyn Write,
+) -> Result<[KeyShare; 3], NodeError> {
+    let _ = warnings;
+    Err(NodeError::DevDealerNotEnabled)
+}
+
+/// Parses `[["Header", "value"], ...]` from the environment variable a source names; the error names the
+/// variable, never its value.
+fn credentials(variable: &str) -> Result<Vec<(String, String)>, NodeError> {
+    let key = "sources.credentials_env";
+    let text = std::env::var(variable)
+        .map_err(|_| config_error(key, &format!("variable `{variable}` is not set")))?;
+    serde_json::from_str::<Vec<(String, String)>>(&text).map_err(|_| {
+        config_error(
+            key,
+            &format!("variable `{variable}` is not a JSON array of [header, value] pairs"),
+        )
+    })
+}
+
+/// The source adapters and the verifier routes of the configured sources.
+fn sources(
+    config: &NodeConfig,
+    base: &Path,
+    roots: &str,
+    clock: &ClockRef,
+) -> Result<(BTreeMap<String, Source>, RoutedVerifier), NodeError> {
+    let notary_key = Ed25519PublicKey::from_bytes(config.notary_key);
+    let freshness = FreshnessLimit::from_secs(config.core().evidence_freshness_secs)
+        .map_err(|_| config_error("evidence_freshness_secs", "must be positive"))?;
+    let mut sources = BTreeMap::new();
+    let mut routes = BTreeMap::new();
+    let Some(adapters_dir) = &config.adapters_dir else {
+        return Ok((sources, RoutedVerifier { routes, notary_key }));
+    };
+    let adapters = PortalConfig::load_dir(&resolve(base, adapters_dir))
+        .map_err(|e| NodeError::Source(format!("adapters_dir: {}", e.code())))?;
+    let profiles = config
+        .normalization_dir
+        .as_deref()
+        .map(|d| resolve(base, d))
+        .ok_or_else(|| config_error("normalization_dir", "required when sources are configured"));
+    for source in &config.sources {
+        let portal = adapters
+            .iter()
+            .find(|a| a.adapter.as_str() == source.adapter)
+            .ok_or_else(|| config_error("sources.adapter", "no such adapter in adapters_dir"))?;
+        let currency = factorcheck_domain::shared::Currency::parse(&source.currency)
+            .ok_or_else(|| config_error("sources.currency", "unknown currency"))?;
+        let customer = portal
+            .resolve_customer(profiles.as_ref().map_err(Clone::clone)?)
+            .map_err(|e| NodeError::Source(format!("normalization profile: {}", e.code())))?;
+        let runtime = PortalRuntime {
+            customer,
+            currency,
+            server_addr: source.server_addr,
+            credentials: credentials(&source.credentials_env)?,
+            freshness,
+            notary_addr: config
+                .notary_addr
+                .ok_or_else(|| config_error("zktls.notary_addr", "required"))?,
+            notary_key,
+            trusted_root_pem: roots.to_string(),
+        };
+        routes.insert(
+            source.adapter.clone(),
+            Route {
+                verifier: PresentationVerifier::new(portal.fact_mapping(customer, currency), roots),
+                host: portal.host.clone(),
+                fields: portal.fields.keys().cloned().collect(),
+            },
+        );
+        sources.insert(
+            source.adapter.clone(),
+            Source {
+                config: portal.clone(),
+                runtime,
+            },
+        );
+    }
+    let _ = clock;
+    Ok((sources, RoutedVerifier { routes, notary_key }))
+}
+
+fn run_params(config: &NodeConfig) -> Result<RunParams, NodeError> {
+    let core = config.core();
+    let bad = |key: &str| config_error(key, "invalid value");
+    Ok(RunParams {
+        min_grade: match core.min_grade {
+            Grade::A => EvidenceGrade::A,
+            Grade::B => EvidenceGrade::B,
+            Grade::C => EvidenceGrade::C,
+        },
+        remittance_window_business_days: core.remittance_window_business_days,
+        holidays: Vec::new(),
+        roll_forward_tolerance: Money::usd(i128::from(core.roll_forward_tolerance))
+            .map_err(|_| bad("roll_forward_tolerance"))?,
+        bucket_bounds_bp: core.disclosure_buckets_bp.clone(),
+        concentration_limit: BasisPoints::new(core.concentration_limit.per_customer_bp)
+            .map_err(|_| bad("concentration_limit.per_customer_bp"))?,
+    })
+}
+
+/// One operator service on a loopback port: the real `Operator` behind `factorcheck_operator::http::handle`.
+fn start_operator(
+    config: &NodeConfig,
+    runtime_seed: &[u8; 32],
+    index: u8,
+    share: KeyShare,
+    keys: StoredKeys,
+    clock: &ClockRef,
+    attestation: SimulatedOnlyAttestation,
+) -> Result<Server, NodeError> {
+    let mut settings = OperatorConfig::new(ProgramId::from_bytes([0u8; 32]));
+    settings.rate_limit_max = config.core().rate_limit.max_requests;
+    settings.rate_limit_window_secs = config.core().rate_limit.window_secs;
+    settings.intent_expiry_secs = config.core().intent_expiry_secs;
+    let operator = Arc::new(Operator::new(
+        settings,
+        KeyEpoch::new(config.epoch),
+        share,
+        keys,
+        clock.clone(),
+        attestation,
+        SeededRng::new(runtime_seed, &format!("operator-{index}")),
+    ));
+    let handler = Arc::new(move |request: factorcheck_http::HttpRequest| {
+        let path = request.target.split('?').next().unwrap_or("");
+        let answer = handle(operator.as_ref(), &request.method, path, &request.body);
+        let content_type = if path == "/metrics" {
+            "text/plain; version=0.0.4; charset=utf-8"
+        } else {
+            "application/json"
+        };
+        HttpResponse {
+            status: answer.status,
+            headers: vec![("Content-Type".to_string(), content_type.to_string())],
+            body: answer.body.into_bytes(),
+        }
+    });
+    Server::start_with(handler, SocketAddr::from(([127, 0, 0, 1], 0)))
+        .map_err(|e| NodeError::Io(format!("operator {index}: {}", e.kind())))
+}
+
+impl Node {
+    /// Builds and starts the node from `config` (the single library entry point of the composition).
+    pub fn start(config: NodeConfig, runtime: NodeRuntime) -> Result<Node, NodeError> {
+        let NodeRuntime {
+            clock,
+            signers,
+            rng_seed,
+            logs,
+            mut warnings,
+            base_dir,
+        } = runtime;
+        if !config.core().features.accept_simulated_enclave {
+            return Err(NodeError::SimulatedEnclaveNotAccepted);
+        }
+        let roots_path = resolve(&base_dir, &config.roots_file);
+        let roots = read_file(&roots_path)?;
+        let key = "zktls.trusted_roots_pem_file";
+        if roots.trim().is_empty() {
+            return Err(config_error(key, "the trust roots file is empty"));
+        }
+        let attestation = || {
+            SimulatedOnlyAttestation::new(&roots)
+                .map_err(|_| config_error(key, "no parsable certificate in the trust roots file"))
+        };
+        let clock_ref = ClockRef(clock.clone());
+        let (sources, verifier) = sources(&config, &base_dir, &roots, &clock_ref)?;
+        let verifier = Arc::new(verifier);
+        let profiles = match &config.normalization_dir {
+            Some(dir) => factorcheck_normalization_yaml::load_dir(&resolve(&base_dir, dir))
+                .map_err(|e| NodeError::Config(format!("normalization_dir: {}", e.code())))?
+                .into_iter()
+                .map(|p| (*p.customer(), p))
+                .collect::<BTreeMap<CustomerId, _>>(),
+            None => BTreeMap::new(),
+        };
+        let (shares, dev_dealer) = key_shares(&config, warnings.as_mut())?;
+        let share_keys = [0, 1, 2].map(|i| SharePublicKey {
+            operator: OperatorIndex(i as u8 + 1),
+            epoch: KeyEpoch::new(config.epoch),
+            key: shares[i].public_key(),
+        });
+
+        let store = SharedStore(Arc::new(MemStore::new()));
+        let keys = StoredKeys::new(store.clone());
+        let mut started = Vec::new();
+        let mut shares = shares.into_iter();
+        for index in 1..=3u8 {
+            let share = shares.next().ok_or(NodeError::TagDerivation)?;
+            let server = start_operator(
+                &config,
+                &rng_seed,
+                index,
+                share,
+                keys.clone(),
+                &clock_ref,
+                attestation()?,
+            );
+            match server {
+                Ok(server) => started.push(server),
+                Err(error) => {
+                    started.into_iter().for_each(Server::shutdown);
+                    return Err(error);
+                }
+            }
+        }
+        let operator_addrs = [started[0].addr(), started[1].addr(), started[2].addr()];
+        match Node::assemble(
+            &config,
+            Assembly {
+                clock,
+                signers,
+                rng_seed,
+                logs,
+                store,
+                keys,
+                verifier,
+                profiles,
+                operator_addrs,
+                sources,
+                share_keys,
+                dev_dealer,
+            },
+        ) {
+            Ok(parts) => {
+                let [a, b, c]: [Server; 3] =
+                    started.try_into().map_err(|_| NodeError::TagDerivation)?;
+                let node = parts.finish([
+                    Mutex::new(Some(a)),
+                    Mutex::new(Some(b)),
+                    Mutex::new(Some(c)),
+                ]);
+                if dev_dealer {
+                    // The dealer warning was written while dealing; nothing more to say about it.
+                }
+                let _ = writeln!(warnings, "{SIMULATED_NOTICE}");
+                let _ = writeln!(warnings, "{ANCHOR_NOTICE}");
+                let _ = warnings.flush();
+                Ok(node)
+            }
+            Err(error) => {
+                started.into_iter().for_each(Server::shutdown);
+                Err(error)
+            }
+        }
+    }
+
+    fn assemble(config: &NodeConfig, a: Assembly) -> Result<Parts2, NodeError> {
+        let clock_ref = ClockRef(a.clock.clone());
+        let freshness = FreshnessLimit::from_secs(config.core().evidence_freshness_secs)
+            .map_err(|_| config_error("evidence_freshness_secs", "must be positive"))?;
+        let epoch = KeyEpoch::new(config.epoch);
+
+        // The simulated enclave with real HPKE, its operator proxy and its in-enclave verification.
+        let attestation = Arc::new(OnceLock::new());
+        let (hpke_secret, hpke_public) = derive_keypair(&derive(&a.rng_seed, "enclave-hpke"));
+        let engine = Engine::new(
+            EngineConfig {
+                params: run_params(config)?,
+                simulated: true,
+                key_epoch: epoch,
+                operators: vec![1, 2, 3],
+                threshold: 2,
+            },
+            SigningKey::from_bytes(&derive(&a.rng_seed, "enclave-signing")),
+            hpke_public,
+            Parts {
+                sealer: HpkeSealer::new(SeededRng::new(&a.rng_seed, "enclave-sealer")),
+                opener: HpkeOpener::new(hpke_secret),
+                verifier: EnclaveVerification {
+                    verifier: a.verifier.clone(),
+                    clock: clock_ref.clone(),
+                    freshness,
+                },
+                proxy: HttpProxy {
+                    operators: a.operator_addrs.map(HttpOperator::new),
+                    attestation: attestation.clone(),
+                },
+                rng: SeededRng::new(&a.rng_seed, "enclave-engine"),
+            },
+        );
+        let enclave = Arc::new(SimEnclave::new(engine));
+        let document = enclave
+            .attestation()
+            .map_err(|_| NodeError::SimulatedEnclaveNotAccepted)?;
+        let _ = attestation.set(document);
+
+        let sink = RecordingSink::new();
+        let metrics = Arc::new(PromMetrics::default());
+        let tag_log: Arc<MemTagLog> = Arc::new(MemTagLog::new());
+        let deps = AppDeps {
+            clock: a.clock.clone(),
+            tag_log: tag_log.clone() as Arc<dyn TagLogStore + Send + Sync>,
+            signers: a.signers,
+            metrics: metrics.clone(),
+            logs: a.logs,
+            verifier: a.verifier,
+            proofs: Arc::new(MemProofs::default()),
+            enclave,
+            alert_sink: Arc::new(sink.clone()),
+            publisher: Arc::new(MemBus::new()),
+            anchor: Arc::new(UnconfiguredAnchor),
+            cosigners: Vec::new(),
+            profiles: a.profiles,
+        };
+        let app = Arc::new(App::new(a.store, deps, config.core().clone()));
+        let api = Arc::new(Api::new(
+            app.clone(),
+            Arc::new(a.keys),
+            tag_log,
+            a.clock,
+            Arc::new(MemNonces::default()),
+            metrics.clone(),
+            metrics,
+        ));
+        let server = Server::start(api, config.listen)
+            .map_err(|e| NodeError::Io(format!("listen {}: {}", config.listen, e.kind())))?;
+        let ticker = (config.tick_millis > 0).then(|| {
+            let (stop, receiver) = channel::<()>();
+            let tick_app = app.clone();
+            let tick_clock = clock_ref.clone();
+            let period = Duration::from_millis(config.tick_millis);
+            let handle = std::thread::spawn(move || {
+                while receiver.recv_timeout(period) == Err(RecvTimeoutError::Timeout) {
+                    let _ = tick_app.tick(tick_clock.now());
+                }
+            });
+            Ticker { stop, handle }
+        });
+        Ok(Parts2 {
+            api: server,
+            operator_addrs: a.operator_addrs,
+            share_keys: a.share_keys,
+            epoch,
+            app,
+            clock: clock_ref,
+            sink,
+            sources: a.sources,
+            client_rng: SeededRng::new(&a.rng_seed, "client"),
+            dev_dealer: a.dev_dealer,
+            ticker,
+        })
+    }
+
+    /// Address of the HTTP API (loopback).
+    pub fn api_addr(&self) -> SocketAddr {
+        self.api.addr()
+    }
+
+    /// Addresses of operators 1, 2 and 3 (loopback), in index order.
+    pub fn operator_addrs(&self) -> [SocketAddr; 3] {
+        self.operator_addrs
+    }
+
+    /// Stops operator `index` (1 to 3): its listener closes and connections to it are refused. Returns false for
+    /// an unknown or already stopped operator. Fault injection for the "one operator down" behaviour.
+    pub fn stop_operator(&self, index: u8) -> bool {
+        let Some(slot) = usize::from(index)
+            .checked_sub(1)
+            .and_then(|i| self.operators.get(i))
+        else {
+            return false;
+        };
+        let server = locked(slot).take();
+        match server {
+            Some(server) => {
+                server.shutdown();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The factor client of FR-REG-02: blinds `invoice_key` once, sends the blinded element with the signed
+    /// `intent` to every operator over HTTP, verifies each DLEQ proof against that operator's published share
+    /// key, and combines at least two evaluations into the tag for `epoch`. The same invoice key gives the same
+    /// tag whichever two or three operators answer.
+    pub fn derive_tag(
+        &self,
+        intent: &IntentToken,
+        invoice_key: &InvoiceKey,
+        epoch: KeyEpoch,
+    ) -> Result<Tag, NodeError> {
+        if epoch != self.epoch {
+            return Err(NodeError::TagDerivation);
+        }
+        let clients = self.operator_addrs.map(HttpOperator::new);
+        let endpoints: Vec<OperatorEndpoint<'_>> = clients
+            .iter()
+            .zip(self.share_keys)
+            .map(|(operator, published)| OperatorEndpoint {
+                operator: operator as &dyn OprfOperator,
+                published,
+            })
+            .collect();
+        let mut rng = locked(&self.client_rng);
+        match derive_tag(
+            invoice_key,
+            epoch,
+            Intent::Factor(intent),
+            &endpoints,
+            &mut *rng,
+        ) {
+            Ok(derived) => Ok(derived.tag),
+            Err(TagError::InsufficientShares { verified, .. }) => {
+                Err(NodeError::InsufficientOperators {
+                    available: verified,
+                    required: factorcheck_voprf_client::THRESHOLD,
+                })
+            }
+            Err(TagError::Blind) => Err(NodeError::TagDerivation),
+        }
+    }
+
+    /// Fetches records from the source adapter configured for `scope.source_id` (the adapter name of
+    /// `config/adapters/*.yaml`): the source adapters are routed by that name. An unconfigured source is
+    /// `SourceError::ConfigInvalid`. The records carry real zkTLS evidence for portal sources.
+    pub fn fetch(&self, scope: &FetchScope) -> Result<Vec<SourceRecord>, SourceError> {
+        let source = self
+            .sources
+            .get(scope.source_id.as_str())
+            .ok_or(SourceError::ConfigInvalid)?;
+        PortalAdapter::new(
+            source.config.clone(),
+            source.runtime.clone(),
+            Box::new(self.clock.clone()),
+        )
+        .fetch(scope)
+    }
+
+    /// Names of the configured sources, sorted.
+    pub fn source_ids(&self) -> Vec<String> {
+        self.sources.keys().cloned().collect()
+    }
+
+    /// Runs one scheduler tick at the injected clock's now (staleness, settlement, runs, anchors, outbox).
+    pub fn tick(&self) -> Result<(), AppError> {
+        self.app.tick(self.clock.now())
+    }
+
+    /// Alerts the alert sink has delivered so far, with their recipients.
+    pub fn delivered_alerts(&self) -> Vec<(ParticipantId, Alert)> {
+        self.sink.delivered()
+    }
+
+    /// A snapshot of the running node.
+    pub fn status(&self) -> NodeStatus {
+        NodeStatus {
+            api_addr: self.api.addr(),
+            operators_up: self
+                .operators
+                .iter()
+                .filter(|slot| locked(slot).is_some())
+                .count(),
+            dev_dealer: self.dev_dealer,
+            simulated_enclave: true,
+            anchor: AnchorStatus::Unconfigured,
+        }
+    }
+
+    /// Stops the API, the operators and the scheduler and joins their threads.
+    pub fn shutdown(self) {
+        if let Some(ticker) = self.ticker {
+            drop(ticker.stop);
+            let _ = ticker.handle.join();
+        }
+        self.api.shutdown();
+        for slot in &self.operators {
+            if let Some(server) = locked(slot).take() {
+                server.shutdown();
+            }
+        }
+    }
+}
+
+/// Everything `Node::assemble` needs besides the configuration.
+struct Assembly {
+    clock: Arc<dyn Clock + Send + Sync>,
+    signers: BTreeMap<ParticipantId, Arc<dyn Signer + Send + Sync>>,
+    rng_seed: [u8; 32],
+    logs: Arc<dyn LogSink + Send + Sync>,
+    store: SharedStore,
+    keys: StoredKeys,
+    verifier: Arc<RoutedVerifier>,
+    profiles: BTreeMap<CustomerId, factorcheck_domain::receivables::NormalizationProfile>,
+    operator_addrs: [SocketAddr; 3],
+    sources: BTreeMap<String, Source>,
+    share_keys: [SharePublicKey; 3],
+    dev_dealer: bool,
+}
+
+/// The assembled node before the operator servers are attached.
+struct Parts2 {
+    api: Server,
+    operator_addrs: [SocketAddr; 3],
+    share_keys: [SharePublicKey; 3],
+    epoch: KeyEpoch,
+    app: Arc<App<SharedStore>>,
+    clock: ClockRef,
+    sink: RecordingSink,
+    sources: BTreeMap<String, Source>,
+    client_rng: SeededRng,
+    dev_dealer: bool,
+    ticker: Option<Ticker>,
+}
+
+impl Parts2 {
+    fn finish(self, operators: [Mutex<Option<Server>>; 3]) -> Node {
+        Node {
+            api: self.api,
+            operators,
+            operator_addrs: self.operator_addrs,
+            share_keys: self.share_keys,
+            epoch: self.epoch,
+            app: self.app,
+            clock: self.clock,
+            sink: self.sink,
+            sources: self.sources,
+            client_rng: Mutex::new(self.client_rng),
+            dev_dealer: self.dev_dealer,
+            ticker: self.ticker,
+        }
+    }
+}

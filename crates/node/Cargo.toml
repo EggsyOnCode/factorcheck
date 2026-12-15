@@ -1,0 +1,59 @@
+[package]
+name = "factorcheck-node"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Lets a node use the test-only Shamir dealer of the operator service (D-08). Never enabled in a deployment
+# build; the self dev-dependency below turns it on for this crate's tests, and bin/factorcheck enables it for its
+# own tests, so `cargo test --workspace` always runs them.
+dev-dealer = ["factorcheck-operator/dev-dealer"]
+
+[dependencies]
+factorcheck-domain = { path = "../domain" }
+factorcheck-ports = { path = "../ports" }
+factorcheck-app = { path = "../app" }
+factorcheck-config = { path = "../config" }
+factorcheck-enclave = { path = "../enclave" }
+factorcheck-voprf-threshold = { path = "../voprf-threshold" }
+factorcheck-memstore = { path = "../adapters/memstore" }
+factorcheck-membus = { path = "../adapters/membus" }
+factorcheck-taglog = { path = "../adapters/taglog" }
+factorcheck-alertsink = { path = "../adapters/alertsink" }
+factorcheck-http = { path = "../adapters/http" }
+factorcheck-voprf-client = { path = "../adapters/voprf-client" }
+factorcheck-simenclave = { path = "../adapters/simenclave" }
+factorcheck-enclave-host = { path = "../adapters/enclave-host" }
+factorcheck-zktls = { path = "../adapters/zktls" }
+factorcheck-src-portal = { path = "../adapters/src-portal" }
+factorcheck-normalization-yaml = { path = "../adapters/normalization-yaml" }
+factorcheck-operator = { path = "../../services/operator" }
+ed25519-dalek = "2"
+rand_core = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = "3"
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+factorcheck-node = { path = ".", features = ["dev-dealer"] }
+factorcheck-domain = { path = "../domain" }
+factorcheck-ports = { path = "../ports" }
+factorcheck-app = { path = "../app" }
+factorcheck-config = { path = "../config" }
+factorcheck-normalization-yaml = { path = "../adapters/normalization-yaml" }
+factorcheck-enclave = { path = "../enclave" }
+factorcheck-http = { path = "../adapters/http" }
+factorcheck-src-portal = { path = "../adapters/src-portal" }
+factorcheck-notary = { path = "../../services/notary" }
+factorcheck-mock-portal = { path = "../../services/mock-portal" }
+factorcheck-operator = { path = "../../services/operator", features = ["dev-dealer"] }
+ed25519-dalek = "2"
+proptest = "1"
+curve25519-dalek = { version = "4", default-features = false, features = ["alloc", "zeroize"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+serde_json = "1"
+sha2 = "0.10"
+voprf = { version = "0.5", default-features = false, features = ["ristretto255-ciphersuite"] }

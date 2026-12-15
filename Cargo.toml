@@ -10,6 +10,7 @@ members = [
   "crates/archtest",
   "crates/testkit",
   "crates/harness",
+  "crates/node",
   "crates/adapters/http",
   "crates/adapters/cli",
   "crates/adapters/clock",

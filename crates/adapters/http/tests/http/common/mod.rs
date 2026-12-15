@@ -136,6 +136,8 @@ pub struct Fake {
     /// When set, every use case fails with this error.
     pub fail: Mutex<Option<AppError>>,
     pub anchor: Mutex<Option<SignedAnchor>>,
+    /// Milliseconds every use case sleeps before recording its call (0 = none); makes races observable.
+    pub delay_ms: std::sync::atomic::AtomicU64,
 }
 
 impl Fake {
@@ -149,6 +151,10 @@ impl Fake {
         *self.fail.lock().expect("fail") = Some(e);
     }
     fn enter(&self, call: Call) -> Result<(), AppError> {
+        let delay = self.delay_ms.load(std::sync::atomic::Ordering::SeqCst);
+        if delay > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+        }
         self.calls.lock().expect("calls").push(call);
         match self.fail.lock().expect("fail").clone() {
             Some(e) => Err(e),

@@ -18,6 +18,7 @@ mod auth;
 mod dispatch;
 mod errors;
 mod routes;
+mod server;
 
 use auth::{authenticate, hex, KeySource};
 use dispatch::{Call, Fail, Outcome, Params, RegisterParticipantBody};
@@ -25,6 +26,7 @@ use errors::{error_response, json_response};
 use routes::{resolve, Resolution, RouteDef, RouteId};
 
 pub use errors::status_for_code;
+pub use server::{Handler, Server, MAX_BODY_BYTES};
 
 /// One HTTP request as the transport hands it over.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +107,9 @@ struct Stored {
     response: HttpResponse,
 }
 
+/// The per-key slot of the idempotency table: empty until the first request of the key stores its response.
+type Slot = Arc<Mutex<Option<Stored>>>;
+
 /// The HTTP API over the use cases.
 pub struct Api {
     services: Arc<dyn Services>,
@@ -114,8 +119,10 @@ pub struct Api {
     nonces: Arc<dyn NonceCache + Send + Sync>,
     metrics: Arc<dyn MetricsSink + Send + Sync>,
     exposition: Arc<dyn MetricsExposition>,
-    /// (participant, idempotency key) to the first request's hash and response (D-s4-l4b-2).
-    idempotency: Mutex<BTreeMap<([u8; 16], String), Stored>>,
+    /// (participant, idempotency key) to a slot holding the first request's hash and response (D-s4-l4b-2).
+    /// A request holds its slot's lock from the lookup to the store, so concurrent requests with one key run
+    /// the use case once and the others replay its stored response (D-s4-l4node-4).
+    idempotency: Mutex<BTreeMap<([u8; 16], String), Slot>>,
 }
 
 /// Hash of what makes two requests "the same" for idempotency: method, target and body, length-delimited.
@@ -226,13 +233,14 @@ impl Api {
                 return error_response(&AppError::InvalidRequest);
             }
             let hash = request_hash(req);
-            let slot = (*actor.as_bytes(), key.to_string());
-            if let Some(stored) = self.stored(&slot) {
-                if stored.request_hash != hash {
+            let slot = self.slot((*actor.as_bytes(), key.to_string()));
+            let mut stored = slot.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(first) = stored.as_ref() {
+                if first.request_hash != hash {
                     return error_response(&AppError::IdempotencyKeyReuse);
                 }
                 self.metrics.increment(Metric::IdempotentReplays, &[], 1);
-                let mut response = stored.response;
+                let mut response = first.response.clone();
                 response
                     .headers
                     .push(("Idempotent-Replay".to_string(), "true".to_string()));
@@ -247,7 +255,10 @@ impl Api {
             };
             let response = self.finish(dispatch::run_protected(def.id, &call));
             if storable(response.status) && response.status != 400 {
-                self.remember(slot, hash, &response);
+                *stored = Some(Stored {
+                    request_hash: hash,
+                    response: response.clone(),
+                });
             }
             return response;
         }
@@ -302,20 +313,9 @@ impl Api {
         }
     }
 
-    fn stored(&self, slot: &([u8; 16], String)) -> Option<Stored> {
-        let map = self.idempotency.lock().unwrap_or_else(|p| p.into_inner());
-        map.get(slot).map(|s| Stored {
-            request_hash: s.request_hash,
-            response: s.response.clone(),
-        })
-    }
-
-    fn remember(&self, slot: ([u8; 16], String), request_hash: [u8; 32], response: &HttpResponse) {
+    fn slot(&self, key: ([u8; 16], String)) -> Slot {
         let mut map = self.idempotency.lock().unwrap_or_else(|p| p.into_inner());
-        map.entry(slot).or_insert(Stored {
-            request_hash,
-            response: response.clone(),
-        });
+        map.entry(key).or_default().clone()
     }
 }
 

@@ -21,9 +21,9 @@ Format: one entry per decision. CONFIRMED means the user accepted it. PROVISIONA
 | Q13 | D-05 | Q28 | D-13 | Q43 | D-23 |
 | Q14 | D-05 | Q29 | D-14 | Q44 | D-24 |
 | Q15 | D-05 | Q30 | D-14 | Q45 | D-18 |
-| user request | D-31 | | | | |
+| user request | D-31 | S0a lane | D-32 to D-35, D-38 | S0b lane and user review | D-36, D-37, D-39 to D-49 |
 
-D-25 to D-30 were raised while writing this log and were later CONFIRMED by the user. D-31 (project rename) is a CONFIRMED user request.
+D-25 to D-30 were raised while writing this log and were later CONFIRMED by the user. D-31 (project rename) is a CONFIRMED user request. D-32 to D-49 were confirmed by the user on 2026-12-15 (S0a and S0b lane decisions, consolidated here; the old lane-local `D-S0b-N` ids are mapped at the end of this file).
 
 ---
 
@@ -275,31 +275,177 @@ Consequences: the Stage 0 freeze item "`TagLogStore::append` error variant carry
 
 ---
 
-## D-32: Typed config lives in its own crate; defaults not fixed by the SRS; trace schema  (PROVISIONAL)
+---
+
+## D-32: Typed config lives in its own crate; defaults not fixed by the SRS; trace schema  (CONFIRMED, user, 2026-12-15)
 Context: NFR-13 requires one typed config, but SRS 6.2 has no crate for it. The config must be usable by bin and adapters, and by app (which may not depend on adapters, rule 3). The plan names defaults for most keys but not `concentration_limit`, the rate-limit window, or the config units. S0a owns `docs/trace-deferred.yaml` and `scripts/trace.sh` while S0b owns the `trace-deferred.yaml` schema.
 Decision:
 - Typed config and loader live in `crates/config` (package `factorcheck-config`, depends on no workspace crate; layer: neither domain nor adapter). YAML format, one file, unknown keys rejected at every level, absent keys default, validation at load.
 - Units and defaults: `evidence_freshness_secs` 86400; `remittance_window_business_days` 5; `rate_limit {max_requests 1000, window_secs 3600}`; `anchor {period_secs 600, max_leaves 1000}`; `disclosure_buckets_bp` [500, 2000, 5000] (inclusive upper bounds, D-10); `roll_forward_tolerance` 0; `min_grade` A; `intent_expiry_secs` 600 (validated <= 600 by FR-REG-05); `concentration_limit {per_customer_bp}` default 10000 (non-binding until a program sets it; SRS gives no number); `features {interactive_zktls, nitro, dev_dealer, accept_simulated_enclave}` all false.
 - `docs/trace-deferred.yaml` schema until S0b freezes it: `deferred: [{id, reason, target_stage}]`. `make trace` is report-only at Stage 0 (prints MISSING, exits 0); `make trace-strict` fails on any MISSING. Scenario IDs are `S01..S13`; scenario 6 and FR-REC-02 are listed as deferred (real-attestation parts) per plan.
-Consequences: NFR-13, FR-REG-05, D-10, D-11. S0b's "config key list" must match these keys. Rule 3 permits app -> config. Open owner question: confirm `concentration_limit` default 10000 and crate placement.
+Consequences: NFR-13, FR-REG-05, D-10, D-11. S0b's "config key list" must match these keys. Rule 3 permits app -> config. Resolved by the user: `concentration_limit.per_customer_bp` default is **2500** (25 percent), changed from the earlier 10000; crate placement confirmed. `make trace` stays report-only at Stage 0 and `make trace-strict` fails on any MISSING.
+Amendment (user): `concentration_limit.per_customer_bp` default = 2500.
 
-## D-33: Clock adapters expose millisecond methods until the Clock port exists  (PROVISIONAL)
+## D-33: Clock adapters expose millisecond methods until the Clock port exists  (CONFIRMED, user, 2026-12-15)
 Context: `adapters/clock` (systemclock, fakeclock) is owned by S0a but the `Clock` trait and `Instant` value object are frozen by S0b / L1a in parallel.
 Decision: S0a clocks expose inherent `now_millis() -> i64` (UTC ms, SRS 1.4); `FakeClock` clones share one cell (`set_millis`, `advance_millis`, saturating). The `impl Clock` is added when `crates/ports` lands, without changing these methods.
 Consequences: no Stage 0 frozen interface changes; S0b must keep `Clock::now(&self) -> Instant` (SRS 7.2).
+Ownership: the `impl Clock` for the system and fake clocks is owned by lane L4a (or added earlier if trivial and allowed). Stage 0 (S0b) freezes `Clock::now(&self) -> Instant` in `crates/ports/src/clock.rs`; adapters expose `now_millis` until then.
 
-## D-34: archtest rule set beyond SRS 6.3 text  (PROVISIONAL)
+## D-34: archtest rule set beyond SRS 6.3 text  (CONFIRMED, user, 2026-12-15)
 Context: SRS 6.3 rules 1 to 4 are partly source-level or vague ("any networking crate", "allowlist"); D-24, D-27 and NFR-04 add checks.
 Decision: archtest identifies layers by workspace-relative directory, checks: domain deps (normal {sha2, thiserror}; dev adds {proptest, testkit}); context modules not using each other (source scan of `crates/domain/src`, rule 1 second sentence and rule 2's static half); app has no adapter dependency of any kind directly, nor transitively over normal edges (tests reach adapters only through testkit); enclave workspace deps only {domain, voprf-threshold} (plus testkit as dev) and no networking crate transitively (vsock allowed); voprf-threshold deps only {voprf, curve25519-dalek, sha2}; testkit dev-only; crypto allowlist (NFR-04); no HashMap/HashSet in domain sources (NFR-02). Adding an allowed crate (for example the HPKE crate of D-10) is a decision that edits the allowlist.
 Consequences: NFR-02, NFR-04, D-24, D-27.
+Amendment: the crypto denylist described above is replaced by the allowlist in D-41.
 
-## D-35: Toolchain and MSRV: stable 1.90.0, rust-version 1.90  (PROVISIONAL)
+## D-35: Toolchain and MSRV: stable 1.90.0, rust-version 1.90  (CONFIRMED, user, 2026-12-15)
 Context: NFR-14 and D-15 ask the M0 lane to pin the highest stable Rust that satisfies the MSRVs of `tlsn`, `alloy` and `aws-nitro-enclaves-nsm-api`. None of those crates is a dependency yet, so their MSRVs cannot be checked at M0. The machine default is nightly, which is never used. `cargo-deny` 0.22.3 needs rustc 1.95, so `cargo-deny` 0.21.0 (supports 1.89) is the pinned CI version.
 Decision: `rust-toolchain.toml` pins channel `1.90.0` (the installed stable) with components rustfmt, clippy and llvm-tools-preview; no extra targets (Linux x86_64 only). `[workspace.package] rust-version = "1.90"`, inherited by every member through `rust-version.workspace = true`. MSRV equals the pinned channel until the M6 lane records the tlsn MSRV result (D-15), which may raise the pin.
-Consequences: NFR-14, NFR-15, D-15. Open owner question: confirm 1.90.0, or name a newer stable if a later lane's dependency requires it.
+Consequences: NFR-14, NFR-15, D-15. Confirmed by the user: toolchain 1.90.0, MSRV 1.90. A later lane whose dependency needs a newer stable raises it through a new decision.
 
-## D-36: S0a gate behaviour on empty projects and YAML parser choice  (PROVISIONAL)
+## D-36: Invoice key preimage follows the SRS literally  (CONFIRMED, user, 2026-12-15)
+Context: FR-INV-03 defines the key; the planner left byte layout open.
+Decision: `InvoiceKey = SHA-256("factorcheck/v1" || customer_id || 0x1f || norm(po) || 0x1f || norm(ref))` with `customer_id` as the kind byte ('E' or 'D') plus 9 ASCII digits (D-02), `norm(po)` and `norm(ref)` the normalised UTF-8 bytes, and 0x1f the separator. No length prefixes. Control characters below 0x20 are rejected in PO numbers and references (D-48), so the separator cannot occur inside a component.
+Consequences: FR-INV-03 `[AMENDED D-36]`; `docs/wire/invoice-key.md`; vectors lane produces the digests.
+
+## D-37: Leaf encoding byte order and type codes  (CONFIRMED, user, 2026-12-15)
+Decision: `key_epoch` and `ref_index` are big-endian. Leaf type byte 0x01 = register, 0x02 = release.
+Consequences: FR-REG-07 `[AMENDED D-37]`; `docs/wire/leaf.md`; vectors lane.
+
+## D-38: S0a gate behaviour on empty projects and YAML parser choice  (CONFIRMED, user, 2026-12-15)
 Context: with no code yet, `cargo llvm-cov` exits 1 ("no coverage data found") for empty `domain` and `app`, and `forge test` exits 1 when the Foundry project has no tests. `serde_yaml` pulls in `unsafe-libyaml`, which fails `cargo deny` (RUSTSEC-2024-0449, unmaintained).
 Decision: `make ci` makes both empty cases explicit: the coverage step prints that domain and app hold no code and passes only while their sources contain nothing but comments and blank lines, and applies the 90 percent line threshold otherwise; the forge step prints that `contracts/test` has no `*.t.sol` and passes only while none exists. `crates/config` parses YAML with `serde-saphyr` (safe Rust) instead of `serde_yaml`. `make bench` and `make certs` exit 1 with a message until their owning lanes (L6c, L3a) implement them; `make anvil` runs the `romangzz/anvil` image on 127.0.0.1:8545.
 Consequences: NFR-15, D-23, D-32. No cargo-deny exception was added.
-Open owner question (blocks the S0a gate): `make ci` runs `cargo clippy --workspace --all-targets -- -D warnings`, which fails on the committed test files only (`crates/archtest/tests/nfr_01_trace_script.rs` lines 17-30: `clippy::doc_lazy_continuation` on the `//!` header list; `crates/archtest/tests/fake/mod.rs:65`: `clippy::type_complexity`). The implementer may not edit tests nor suppress lints, so the test author must fix them in a `red-fix:` commit; the alternative of linting library and binary targets only would leave test code unlinted and is a policy decision.
+Resolved: `make ci` keeps `cargo clippy --workspace --all-targets -- -D warnings`; the test author fixed the lints in a `red-fix:` commit. A later S0a fix removed the SIGPIPE/pipefail false skip in the coverage gate no-code check (`fix(s0a): coverage gate no-code check without SIGPIPE`), so `make ci` now really runs coverage.
+
+## D-39: Coverage gate is per lane until Stage 4  (CONFIRMED, user, 2026-12-15)
+Context: NFR-15 asks for at least 90 percent line coverage on domain and app, but interfaces freeze with `todo!()` bodies and lanes land in parallel, so a whole-crate figure is meaningless until all lanes merge.
+Decision: until the Stage 4 gate, a lane's exit gate requires at least 90 percent line coverage on the files that lane implemented (read from the `cargo llvm-cov --json` report). From the Stage 4 gate on, whole-crate at least 90 percent on `domain` and `app`. No coverage exclusions and no lint suppressions at any stage.
+Consequences: NFR-15; `docs/plan.md` lane gates. `make ci` at Stage 0 fails the whole-crate coverage step while `todo!()` bodies exist; that is expected and is not a lane failure.
+
+## D-40: `regex` is allowed in the domain  (CONFIRMED, user, 2026-12-15)
+Decision: the `regex` crate (pinned, `default-features = false`, features limited to what `regex_replace` needs) is allowed in `crates/domain` for the normalization profile `regex_replace` op (D-02). The vectors lane adds regex cases to `testdata/vectors/`.
+Consequences: SRS 6.1 `[AMENDED D-40]`; archtest allowlist (S0a lane). Resolves old D-S0b-2.
+
+## D-41: Crypto crate allowlist replaces the denylist  (CONFIRMED, user, 2026-12-15)
+Decision: the crypto rule is an allowlist. Allowed: the NFR-04 crates; `hmac` in the domain (customer pseudonym HMAC, replacing the hand-rolled HMAC of old D-S0b-5); `alloy`, `k256`, `sha3` in adapters (D-09 anchors); and exactly one HPKE crate, to be PROPOSED by lane L3c (candidates `hpke` or `hpke-rs` with a libcrux or RustCrypto backend, audit status checked) and confirmed by the user before any use. Everything else crypto-related stays denied.
+Consequences: NFR-04 `[AMENDED D-41]`; archtest (S0a lane); `docs/plan.md` L3c. Resolves old D-S0b-5 and the crypto part of D-S0b-20.
+
+## D-42: A `Signer` port signs leaves and intents  (CONFIRMED, user, 2026-12-15)
+Context: ed25519 signatures on register and release leaves (FR-REG-07) need the factor's per-program pseudonym key. Pre-signing is impossible because a release references the leaf index of the registration, which is unknown in advance.
+Decision: a `Signer` driven port on the factor's node signs register and release leaves (and registration intents) with the factor's per-program pseudonym key. The adapter holds the key in a zeroize-on-drop type. Per-program pseudonym keys are separate from participant keys (see D-49.17).
+Consequences: `crates/ports/src/signer.rs`; ClosePurchase and system-driven settlement obtain the release leaf signature through the port.
+
+## D-43: The enclave is its own principal; per-run quota  (CONFIRMED, user, 2026-12-15)
+Decision: the enclave signs intents with its attested key, bound to a run ID. Operators verify the attestation document (a simulated key in sim mode) before evaluating. The per-run quota is the number of invoices declared for the run, replacing the per-factor hourly limit for these intents.
+Consequences: FR-REC-04, FR-REG-05, FR-REG-06 `[AMENDED D-43]`; `OpenEnclaveIntent` command and `AttestationVerifier` port.
+
+## D-44: `crates/enclave` may use verification-only TLSNotary and ed25519 crates  (CONFIRMED, user, 2026-12-15)
+Decision: `crates/enclave` may depend on verification-only `tlsn-core` and `ed25519-dalek` (FR-REC-03). The networking ban stays, except the vsock transport (`vsock`, `tokio-vsock`), which the enclave allowlist includes per SRS 6.3 rule 4. If `tlsn-core` pulls networking crates, the lane halts for the user.
+Consequences: SRS 6.3 rule 4 `[AMENDED D-44]`; archtest (S0a lane).
+
+## D-45: Per-recipient HPKE sealing happens inside the enclave  (CONFIRMED, user, 2026-12-15)
+Decision: `compute()` seals each recipient's output to that recipient's key with HPKE inside the enclave. The host only relays ciphertext (I7, NFR-05). In-enclave evaluation verifies presentations and signed messages itself (no `verified_grade` flag trusted from the host).
+Consequences: FR-REC-06 `[AMENDED D-45]`; `SignedRunOutput` entries carry sealed bodies; `evaluate()` takes presentations.
+
+## D-46: serde (derive only) is allowed in domain, ports and app  (CONFIRMED, user, 2026-12-15)
+Decision: `serde` with derive is allowed in `domain`, `ports` and `app`. Canonical JSON keeps its own small serializer (D-28). Value objects validate on deserialization (deserialize through the constructor, `try_from`).
+Consequences: SRS 6.1 `[AMENDED D-46]`; archtest (S0a lane). Replaces old D-S0b-3.
+
+## D-47: Sources declare whether they report payment  (CONFIRMED, user, 2026-12-15)
+Decision: each source declares `paid_status_reported`. A source that does not reliably report Paid (cXML per FR-SRC-04) yields `Unknown` where it would otherwise yield `NotPaid`. The scenario schema gains `paid_status_reported`. This amends D-11 and enables golden scenario 9.
+Consequences: I9, FR-REC-07, FR-SRC-04 `[AMENDED D-47]`; `testdata/scenarios/scenario.schema.json`.
+
+## D-48: Normalization is ASCII-only  (CONFIRMED, user, 2026-12-15)
+Decision: `trim` and `uppercase` are ASCII only (other bytes unchanged). Control characters below 0x20 in references and PO numbers are rejected (`shared.invalid_reference`). Replaces old D-S0b-16.
+Consequences: FR-INV-02, FR-INV-03 `[AMENDED D-48]`; `docs/wire/normalization-profile.md`.
+
+## D-49: S0b interface-freeze decisions  (CONFIRMED, user, 2026-12-15)
+Each sub-item is confirmed as written by the user. The mapping column in the title gives the former lane-local id (D-S0b-N).
+
+### D-49.1: Error code format; AppError lives in ports  (was D-S0b-1)
+Context: D-14 asks for a stable `code()` per variant; `UnitOfWork::run` (ports) returns `AppError` while app depends on ports.
+Decision: codes are `<context>.<snake_case_variant>` (`shared`, `receivables`, `evidence`, `financing`, `registry`, `reconciliation`, `program`, `participants`, `port`, `source`, `verify`, `app`); wrapped errors keep the inner code. `AppError`, `PortError`, `SourceError`, `VerifyError` are in `crates/ports/src/error.rs`; `crates/app` re-exports `AppError`. Context errors are in each context's `mod.rs`.
+Consequences: `docs/api.md` section 6 table; D-12.
+
+### D-49.2: Deterministic identifiers  (was D-S0b-4)
+Context: NFR-02 and NFR-07 forbid random IDs in outcomes; IDs must be reproducible from commands.
+Decision: all IDs are opaque fixed-size bytes; the application derives them as the first N bytes of `SHA-256("factorcheck/id/v1" || kind || 0x00 || inputs)` (table in `docs/wire/encoding.md`). `ParticipantId` derives from the signing key, which makes `POST /v1/participants` self-authenticating. `EventId` derives in `Event::new` from aggregate, sequence and payload name.
+Consequences: `crates/domain/src/shared/ids.rs`, `events/mod.rs`, L4a.
+
+### D-49.3: TagLog two-phase append; two extra TagLogStore methods  (was D-S0b-6)
+Context: D-30 puts duplicate detection in the domain; the adapter owns the tree.
+Decision: `TagLog::check_append` (pure) then `TagLogStore::append` then `TagLog::record_appended`; the aggregate is rebuilt with `TagLog::replay` from stored leaves. `TagLogStore` gains `head()` and `root_at(size)` beyond SRS 7.2 so the app can detect drift and verify proofs against a known root.
+
+### D-49.4: Pseudonym secret travels in the supplier's sealed input  (was D-S0b-7)
+Decision: `SupplierInput.pseudonym_secret` (32 bytes) lets the enclave derive `CustomerPseudonym`s (D-01). Alternative: a per-program secret provisioned to the enclave at setup.
+
+### D-49.5: `invoice_key_ref` in the factor-book export is the hex `InvoiceKey`  (was D-S0b-8)
+Context: D-05 names the column without its content.
+
+### D-49.6: Anchor signatures ordered by ascending signer address  (was D-S0b-9)
+Decision: `publish` requires `signatures[]` ordered by strictly ascending recovered address, rejecting duplicates cheaply (error `SignersNotAscending`); 65-byte `r||s||v`, low-s.
+
+### D-49.7: `SignedRunOutput` is a bundle of per-recipient signed outputs  (was D-S0b-10)
+Context: SRS 7.2 `compute` returns one `SignedRunOutput`, but I7 and FR-REC-06 give each party only its own section.
+Decision: `SignedRunOutput{run_id, signer, simulated, outputs: Vec<SignedRecipientOutput>}`; each entry is a `RunOutput` for one recipient with its own digest and signature. The trait signature is unchanged.
+
+### D-49.8: Driving ports carry the actor; extra methods for FR-API-01  (was D-S0b-11)
+Decision: every command has `actor: ParticipantId` (authenticated by the transport, NFR-09); read methods `verify` and `status` take `as_party`. Added methods: `RegistryService::{inclusion, consistency, latest_anchor}`, `ReconciliationService::{attestation, submit_input, consent, alerts}`; added command `SubmitSealedInput`. SRS 7.1 methods and result types are otherwise literal.
+
+### D-49.9: The factor client signs registration intents  (was D-S0b-12)
+Context: ed25519 is outside the allowed dependencies of app; operators verify intents.
+Decision: `OpenRegistrationIntent` carries `expiry`, `nonce` and the factor's signature; the use case validates ownership, purchase state and expiry bound, records the intent for quota accounting and returns the `IntentToken`. Likewise `Register` carries a signed `Leaf`; leaf signature verification is done by the taglog or CLI audit adapters and verifiers, not by the domain.
+
+### D-49.10: JSON value encodings  (was D-S0b-13)
+Decision: Money is `{"currency","minor"}` with `minor` a decimal string (i128); dates `YYYY-MM-DD`; instants integer milliseconds; bytes lowercase hex; optional members omitted, no `null` (`docs/wire/encoding.md`).
+
+### D-49.11: Intent nonce and repeat semantics  (was D-S0b-14)
+Decision: an operator remembers (factor, nonce) until expiry; a repeat with the same blinded element returns the same evaluation and counts once; a different blinded element is `port.intent_rejected`.
+
+### D-49.12: Attestation user data and simulated document format  (was D-S0b-15)
+Decision: Nitro `user_data = "factorcheck/attestation/v1" || hpke_public_key || signing_public_key`; simulated document is a canonical-JSON self-signed object (`docs/wire/sealed-input.md`).
+
+### D-49.13: Notary configuration is outside the adapter YAML  (was D-S0b-17)
+Decision: SRS 7.4's YAML has no notary key or endpoint; they are process configuration of the `zktls` adapter.
+
+### D-49.14: HTTP statuses beyond D-12  (was D-S0b-18)
+Decision: D-12 fixes only some statuses; the rest of the table in `docs/api.md` section 6 is proposed (for example validation 400, rate limit 429, unavailable 503).
+
+### D-49.15: Optional `id` and `expect` on timeline entries; scenario fraud kinds  (was D-S0b-19)
+Context: D-13 freezes `{at, actor, action, args}`.
+Decision: two optional members, `id` (handle for later entries) and `expect` (`ok` or an error code), plus the `supplier_behavior` kinds and action list in `testdata/scenarios/schema.md`.
+
+### D-49.16: Program scoping of ports  (new, replaces nothing)
+Decision: every registry port method takes a `ProgramId`: `Anchor::latest(program)`, `RegistryService::audit(program, at)`, and `TagLogStore` methods take `program` as their first parameter (one store instance serves all programs; the adapter keeps one tree per program).
+
+### D-49.17: Program pseudonym keys are separate from participant keys  (new)
+Decision: a factor's per-program pseudonym key (FR-REG-07 "program pseudonym key") is a distinct `FactorPseudonym` identity, derived per (participant, program) and signed through the `Signer` port (D-42); participant keys authenticate API requests only. Derivation row in `docs/wire/encoding.md`.
+
+### D-49.18: Normalization-profile YAML loader lives in an adapter  (new)
+Decision: the loader is the new adapter crate `crates/adapters/normalization-yaml`, which parses YAML and calls the domain `NormalizationProfile::new` constructor so that invalid profiles fail at load (FR-INV-02).
+
+### D-49.19: SRS 7.4 `status_map` values stay PascalCase  (new)
+Decision: the adapter YAML `status_map` uses the PascalCase status names of SRS 7.4 (the earlier snake_case deviation is dropped). Wire enum text elsewhere stays snake_case.
+
+### D-49.20: Evidence lookups are read-only  (new)
+Decision: `GET /v1/evidence/<built-in function id>` uses a read-only `evidence(id, as_party)` method and not `verify`, which has side effects (records verification).
+
+### D-49.21: Receivable totals travel with the facts  (new)
+Decision: I10 ingestion carries opening and closing receivables in the factor book (`FactorBookSummary`), and `InvoiceSnapshot` carries `paid_date`.
+
+
+---
+
+## Superseded lane-local decisions
+
+| Old id | Outcome |
+| --- | --- |
+| D-S0b-1, 4, 6 to 15, 17, 18, 19 | confirmed, now D-49.1 to D-49.15 (see D-49) |
+| D-S0b-2 (regex in domain) | resolved by D-40 |
+| D-S0b-3 (no serde) | superseded by D-46 |
+| D-S0b-5 (hand-rolled HMAC, Tag Debug) | HMAC superseded by D-41 (`hmac` crate); Tag Debug is now a real data-only impl (first 4 bytes hex) |
+| D-S0b-16 (Unicode normalization) | superseded by D-48 |
+| D-S0b-20 (HPKE denylist) | resolved by D-41, D-44, D-45 |
+| D-S0b-21 (numbering note) | resolved by this renumbering |
+

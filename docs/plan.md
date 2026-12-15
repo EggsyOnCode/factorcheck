@@ -7,13 +7,27 @@ Conventions:
 - Roles per lane, in order: test author (`test:` commits, owns every test file), implementer (never edits tests), verifier. Test-integrity rule and `red-fix:` prefix per the skill.
 - Test names start with the spec ID (`fr_reg_04_...`, `i4_...`, `s04_...` for golden scenarios).
 - A lane may be empty of spec IDs (support lane). A frozen interface may not change; a needed change halts the lane and becomes a decision.
-- D-25 to D-30 are CONFIRMED (no auto-timeout for stale Registered purchases; Peppol table; `crates/voprf-threshold`; canonical JSON; supplier alert content; duplicate detection in the domain). No open provisional decisions block any lane.
+- D-25 to D-30 are CONFIRMED (no auto-timeout for stale Registered purchases; Peppol table; `crates/voprf-threshold`; canonical JSON; supplier alert content; duplicate detection in the domain). D-32 to D-49 are CONFIRMED (user, 2026-12-15): S0a and S0b decisions, coverage per lane (D-39), crate allowlists (D-40, D-41, D-44, D-46), signing and enclave principal (D-42, D-43, D-45), paid-status declaration (D-47), ASCII normalization (D-48). The only open item is the HPKE crate choice (D-41, proposed by L3c, confirmed by the user before use).
+
+## Ownership fixes for items inside shared directories (D-49 review, B10)
+
+`crates/domain/src/shared` is mostly L1a, but these items are implemented by other lanes (their `todo!` messages name the lane):
+
+| Item | File | Owner |
+| --- | --- | --- |
+| `Leaf` (wire encoding, hash, signing bytes) | `shared/log.rs` | L2b |
+| `InvoiceStatus::rank` | `shared/kinds.rs` | L1b |
+| `InvoiceStatus::payment_state` | `shared/kinds.rs` | L3c |
+| `RatioBucket::classify` | `shared/terms.rs` | L3c |
+| `ProgramTerms::new` | `shared/terms.rs` | L2a |
+| event payload bodies and `Event` envelope | `events/mod.rs` | L1a |
+| evidence staleness check (I2) | `shared/refs.rs` | L1b |
 
 ## Make targets (all created in S0a)
 
 | Target | Does |
 | --- | --- |
-| `make ci` | fmt, clippy `-D warnings`, `cargo deny`, all tests (nothing skipped; any `#[ignore]` not in `docs/trace-deferred.yaml` fails), coverage gate (domain and app at least 90%, llvm-cov), `forge test`, archtest |
+| `make ci` | fmt, clippy `-D warnings`, `cargo deny`, all tests (nothing skipped; any `#[ignore]` not in `docs/trace-deferred.yaml` fails), coverage gate (D-39: until the Stage 4 gate, at least 90% line coverage on the files the lane implemented, read from the llvm-cov JSON; from the Stage 4 gate on, whole-crate at least 90% on domain and app; no exclusions), `forge test`, archtest |
 | `make trace` | every ID in `docs/srs.md` (FR, NFR, I1 to I11, golden scenarios 1 to 13) has at least one test whose name starts with it, or is listed in `docs/trace-deferred.yaml` with a reason and target stage |
 | `make determinism` | runs the scenario harness and the reconciliation engine twice, compares outputs byte for byte, and compares them with committed goldens |
 | `make bench` | NFR-11 benchmarks; asserted at 2x slack, reported exactly (D-20) |
@@ -61,10 +75,10 @@ Branch `stage1/main`. All lanes depend on `interfaces-frozen`.
 
 | Lane | Spec IDs | Depends on | Owns | Exit gate |
 | --- | --- | --- | --- | --- |
-| L1a value objects, normalization, keys (M1) | FR-INV-02, FR-INV-03, FR-INV-04, NFR-03 | S0b, S0c | `crates/domain/src/shared`, `crates/domain/src/receivables/{normalization,key}`, `config/normalization/` | FR-INV-02 to 04 pass; key-derivation vectors pass; no floating point in domain (lint plus test); coverage 90%; verifier sign-off |
+| L1a value objects, normalization, keys (M1) | FR-INV-02, FR-INV-03, FR-INV-04, NFR-03 | S0b, S0c | `crates/domain/src/shared` except the items listed in the ownership fixes below, `crates/domain/src/events` (payload struct bodies and `Event` envelope), `crates/domain/src/receivables/{normalization,key}`, `config/normalization/`, `crates/adapters/normalization-yaml` (D-49.18) | FR-INV-02 to 04 pass; key-derivation vectors pass; no floating point in domain (lint plus test); coverage 90%; verifier sign-off |
 | L1b Invoice and Evidence aggregates (M2) | FR-INV-01, FR-INV-05, FR-INV-06, FR-SRC-01, FR-SRC-02, I1 | L1a | `crates/domain/src/{receivables,evidence}` | listed IDs pass; D-02 ordering and grading matrix (D-05) tested table-driven; property test for I1 |
-| L1c cXML and UBL adapters (M2) | FR-SRC-03, FR-SRC-04, FR-SRC-05 | S0b | `crates/adapters/src-cxml`, `crates/adapters/src-ubl`, `testdata/cxml`, `testdata/ubl` (synthetic, D-22) | FR-SRC-03 to 05 pass on sample files; vectors for parsing pass; Peppol table per D-26 |
-| L1d bank and factor-book adapters (M2) | FR-SRC-08, FR-SRC-09, FR-SRC-10 | S0b | `crates/adapters/src-bank`, `crates/adapters/src-factorbook` | listed IDs pass; ambiguous fields surface as adapter errors |
+| L1c cXML and UBL adapters (M2) | FR-SRC-03, FR-SRC-04, FR-SRC-05 | S0b, L1a | `crates/adapters/src-cxml`, `crates/adapters/src-ubl`, `testdata/cxml`, `testdata/ubl` (synthetic, D-22) | FR-SRC-03 to 05 pass on sample files; vectors for parsing pass; Peppol table per D-26 |
+| L1d bank and factor-book adapters (M2) | FR-SRC-08, FR-SRC-09, FR-SRC-10 | S0b, L1a | `crates/adapters/src-bank`, `crates/adapters/src-factorbook` | listed IDs pass; ambiguous fields surface as adapter errors |
 
 Stage gate: M1 and M2 exits in order, `make trace` for those IDs, `make ci`.
 
@@ -91,7 +105,7 @@ Branch `stage3/main`. Lanes in parallel except where noted.
 | --- | --- | --- | --- | --- |
 | L3a mock services and certs (support) | none | S0b, L1c, L1d fixtures | `services/mock-portal`, `services/mock-cxml-network`, `services/mock-ubl-ap`, `services/mock-bank`, `make certs`, TLS 1.2-only and TLS 1.3-only portals | services start locally; `make certs` works with no /etc/hosts edits; contract suite for each mock |
 | L3b zkTLS and portal adapter (M6) | FR-ZK-01 to FR-ZK-05, FR-SRC-06, FR-SRC-07, golden scenarios 2 and 12 (component level) | L3a, L1c | `crates/adapters/zktls`, `crates/adapters/src-portal`, `services/notary`, `config/adapters/` | M6 exit; second portal added from config only (no code change); tlsn tag and MSRV result recorded as a PROVISIONAL decision (D-15); scenario 2 and 12 component tests pass (12: ErrUnsupportedTls and same invoice via cXML route) |
-| L3c Reconciliation engine, simulated (M7) | FR-REC-01, FR-REC-03, FR-REC-04, FR-REC-05, FR-REC-06, FR-REC-07, FR-REC-08, FR-REC-09, FR-REC-10, FR-ALR-01, FR-ALR-02, FR-ALR-03, I7, I8, I9, I10 | S0b, L1a, L1b, L2c (client) | `crates/enclave`, `crates/domain/src/reconciliation`, `crates/adapters/alertsink`, simenclave | M7 exit; property tests for I7 to I10 pass (brute-force reference, input-order independence); two runs give byte-identical digests. FR-REC-04 uses `crates/voprf-threshold` (D-27, unblocked); the enclave depends on it. FR-ALR-01 covers the D-04 alert shapes (a) and (b) with inclusion proof content |
+| L3c Reconciliation engine, simulated (M7) | FR-REC-01, FR-REC-03, FR-REC-04, FR-REC-05, FR-REC-06, FR-REC-07, FR-REC-08, FR-REC-09, FR-REC-10, FR-ALR-01, FR-ALR-02, FR-ALR-03, I7, I8, I9, I10 | S0b, L1a, L1b, L2c (client) | `crates/enclave`, `crates/domain/src/reconciliation`, `crates/adapters/alertsink`, simenclave | M7 exit; property tests for I7 to I10 pass (brute-force reference, input-order independence); two runs give byte-identical digests. FR-REC-04 uses `crates/voprf-threshold` (D-27, unblocked); the enclave depends on it. FR-ALR-01 covers the D-04 alert shapes (a) and (b) with inclusion proof content. D-41: L3c also proposes the single HPKE crate (`hpke` or `hpke-rs` with a libcrux or RustCrypto backend, audit status checked) to the user and uses none before confirmation. D-45: per-recipient HPKE sealing inside the enclave; D-44: verification inside the enclave with verification-only `tlsn-core` and `ed25519-dalek`; D-43: the enclave signs intents bound to a run ID. Also owns `RatioBucket::classify` (`shared/terms.rs`) and `InvoiceStatus::payment_state` (`shared/kinds.rs`) |
 | L3d Attestation verification | FR-REC-02 (verification logic), FR-ENC-04 (verification logic), I11 | S0b | `crates/adapters/enclave-host/src/attestation`, test fake-Nitro document generator in `crates/testkit` | COSE parse, cert chain to a local test root, PCR0 to 2 comparison, user-data key binding, simulated-key rejection unless configured, all pass against locally generated fake documents; real-hardware part of FR-REC-02 stays in `docs/trace-deferred.yaml` |
 | L3e interactive zkTLS (optional, deferred) | FR-ZK-06 | L3b | feature `interactive-zktls` only | Not required for the M6 exit; ID stays in `trace-deferred.yaml` unless the user schedules it |
 

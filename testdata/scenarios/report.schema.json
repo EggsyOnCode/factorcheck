@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factorcheck.invalid/schemas/report.schema.json",
+  "title": "FactorCheck scenario report (FR-SCN-03, FR-SCN-04, FR-BL-05, D-13)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "scenario", "timeline", "strategies"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "scenario": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["index", "action", "outcome"],
+        "properties": {
+          "index": { "type": "integer", "minimum": 0 },
+          "action": { "type": "string" },
+          "outcome": { "enum": ["ok", "error"] },
+          "code": { "type": "string", "pattern": "^[a-z]+\\.[a-z_.]+$" },
+          "tree_size": { "type": "integer", "minimum": 0 },
+          "simulated": { "type": "boolean" }
+        }
+      }
+    },
+    "strategies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["strategy", "frauds", "detections", "false_positives", "money_advanced_against_bad_invoices_minor", "money_advanced_before_detection_minor", "data_exposed"],
+        "properties": {
+          "strategy": { "enum": ["A_spreadsheet", "B_salted_hash", "C_central_registry", "D_factorcheck"] },
+          "frauds": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["F1", "F2", "F3", "F4"],
+            "properties": {
+              "F1": { "$ref": "#/$defs/fraud_counts" },
+              "F2": { "$ref": "#/$defs/fraud_counts" },
+              "F3": { "$ref": "#/$defs/fraud_counts" },
+              "F4": { "$ref": "#/$defs/fraud_counts" }
+            }
+          },
+          "detections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["fraud", "subject", "point"],
+              "properties": {
+                "fraud": { "enum": ["F1", "F2", "F3", "F4"] },
+                "subject": { "type": "string" },
+                "point": { "enum": ["before_funding", "at_reconciliation", "after_default", "undetected"] }
+              }
+            }
+          },
+          "false_positives": { "type": "integer", "minimum": 0 },
+          "money_advanced_against_bad_invoices_minor": { "$ref": "#/$defs/minor" },
+          "money_advanced_before_detection_minor": { "$ref": "#/$defs/minor" },
+          "data_exposed": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["invoice_keys", "amounts", "identities"],
+              "properties": {
+                "invoice_keys": { "type": "integer", "minimum": 0 },
+                "amounts": { "type": "integer", "minimum": 0 },
+                "identities": { "type": "integer", "minimum": 0 }
+              }
+            }
+          },
+          "enumeration_success_bp": { "type": "integer", "minimum": 0, "maximum": 10000 },
+          "records_visible_to_non_owner": { "type": "integer", "minimum": 0 },
+          "alerts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "recipient"],
+              "properties": { "kind": { "type": "string" }, "recipient": { "type": "string" } }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "minor": { "type": "string", "pattern": "^(0|[1-9][0-9]*)$" },
+    "fraud_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["injected", "detected"],
+      "properties": {
+        "injected": { "type": "integer", "minimum": 0 },
+        "detected": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

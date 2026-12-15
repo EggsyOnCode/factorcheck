@@ -1,0 +1,349 @@
+//! Financing context: Offer and Purchase lifecycle, the funding gate (SRS 3.1, 3.2, 5.1; FR-FIN-01 to
+//! FR-FIN-08, I2, I3; D-03, D-06, D-25).
+//!
+//! Lane L2a implements the aggregate and its checks.
+
+use crate::events::Event;
+use crate::shared::{
+    Date, DomainError, EvidenceId, EvidenceRef, Instant, InvoiceKey, InvoiceSnapshot, LeafIndex,
+    Money, MoneyError, ParticipantId, ProgramId, ProgramTerms, PurchaseId, PurchaseOutcome,
+    RegistrationReceipt, RejectReason, Tag,
+};
+
+/// Financing errors. Variant names follow the SRS error names without the `Err` prefix.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FinancingError {
+    /// Face amount above the customer's approved amount (FR-FIN-03, `ErrAmountMismatch`).
+    #[error("face amount exceeds customer approved amount")]
+    AmountMismatch,
+    /// Status outside the program's eligible set (FR-FIN-03, `ErrIneligibleStatus`).
+    #[error("invoice status is not eligible")]
+    IneligibleStatus,
+    /// Evidence older than the freshness limit at activation; the purchase stays Registered (FR-FIN-04,
+    /// D-03, scenario 13, `ErrStaleEvidence`).
+    #[error("evidence is stale")]
+    StaleEvidence,
+    /// Evidence grade below the program minimum (I2).
+    #[error("evidence grade below program minimum")]
+    GradeBelowMinimum,
+    /// Requested advance above face times the advance rate, rounded down (FR-FIN-05).
+    #[error("advance exceeds the advance rate")]
+    AdvanceExceedsRate,
+    /// Per-factor concentration limit exceeded (FR-FIN-06).
+    #[error("concentration limit exceeded")]
+    ConcentrationExceeded,
+    /// The registration receipt does not belong to this purchase's tag (I3).
+    #[error("registration receipt mismatch")]
+    RegistrationMismatch,
+    /// Transition not allowed from the current state (SRS 5.1, `ErrInvalidTransition`).
+    #[error("invalid purchase transition")]
+    InvalidTransition,
+    /// Settlement conditions are not met (FR-FIN-07: partial payment does not settle).
+    #[error("settlement conditions not met")]
+    NotSettleable,
+    /// A value-object rule failed.
+    #[error(transparent)]
+    Domain(#[from] DomainError),
+    /// Money arithmetic failed.
+    #[error(transparent)]
+    Money(#[from] MoneyError),
+}
+
+impl FinancingError {
+    /// Stable code, `financing.<variant>`; wrapped shared errors keep their `shared.*` codes.
+    pub fn code(&self) -> &'static str {
+        match self {
+            FinancingError::AmountMismatch => "financing.amount_mismatch",
+            FinancingError::IneligibleStatus => "financing.ineligible_status",
+            FinancingError::StaleEvidence => "financing.stale_evidence",
+            FinancingError::GradeBelowMinimum => "financing.grade_below_minimum",
+            FinancingError::AdvanceExceedsRate => "financing.advance_exceeds_rate",
+            FinancingError::ConcentrationExceeded => "financing.concentration_exceeded",
+            FinancingError::RegistrationMismatch => "financing.registration_mismatch",
+            FinancingError::InvalidTransition => "financing.invalid_transition",
+            FinancingError::NotSettleable => "financing.not_settleable",
+            FinancingError::Domain(e) => e.code(),
+            FinancingError::Money(e) => e.code(),
+        }
+    }
+
+    /// The stored rejection reason (D-06) when this error is one of the offer-time rejections: the use case
+    /// creates the Purchase, calls `Purchase::reject(reason, now)` and then returns the error. `None` for
+    /// errors that do not reject (for example `StaleEvidence` at activation, which leaves the purchase
+    /// Registered).
+    pub fn reject_reason(&self) -> Option<RejectReason> {
+        match self {
+            FinancingError::AmountMismatch => Some(RejectReason::AmountMismatch),
+            FinancingError::IneligibleStatus => Some(RejectReason::IneligibleStatus),
+            FinancingError::GradeBelowMinimum => Some(RejectReason::GradeBelowMinimum),
+            _ => None,
+        }
+    }
+}
+
+string_enum! {
+    /// Purchase states (SRS 5.1). Settled, Repurchased, Defaulted, Rejected and Withdrawn are terminal.
+    pub enum PurchaseState {
+        /// Offer submitted, evidence not yet verified.
+        Offered => "offered",
+        /// Evidence verified, gates passed.
+        Verified => "verified",
+        /// Tag appended to the log (I3 holds); not yet funded.
+        Registered => "registered",
+        /// Funded.
+        Active => "active",
+        /// Rejected (evidence, amount, status or duplicate tag); terminal.
+        Rejected => "rejected",
+        /// Withdrawn by the factor from Registered (D-03); terminal.
+        Withdrawn => "withdrawn",
+        /// Bought back (D-06); terminal.
+        Repurchased => "repurchased",
+        /// Declared defaulted (D-06); terminal.
+        Defaulted => "defaulted",
+        /// Customer paid and the factor was remitted (FR-FIN-07); terminal.
+        Settled => "settled",
+    }
+}
+
+string_enum! {
+    /// Reason of a `ClosePurchase` command (SRS 7.1, D-14). Settled is automatic (FR-FIN-07) and rejection
+    /// is automatic (FR-FIN-02, FR-FIN-03, FR-REG-04), so neither appears here.
+    pub enum CloseReason {
+        /// Factor withdraws a Registered purchase (D-03).
+        Withdrawn => "withdrawn",
+        /// Recorded buy-back from Active (D-06).
+        Repurchased => "repurchased",
+        /// Default declared on an Active purchase (D-06).
+        Defaulted => "defaulted",
+    }
+}
+
+/// A receipt the factor recorded against a purchase (FR-FIN-07, I9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Receipt {
+    /// Date the factor received the money.
+    pub date: Date,
+    /// Amount received.
+    pub amount: Money,
+}
+
+/// The factor's own book position used by the concentration check at activation (FR-FIN-06, D-06):
+/// concentration is `customer_outstanding / factor_total_outstanding` in basis points with the new purchase
+/// already included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BookExposure {
+    /// Outstanding of this factor on this customer, including the purchase being activated.
+    pub customer_outstanding: Money,
+    /// Outstanding of this factor across all customers, including the purchase being activated.
+    pub factor_total_outstanding: Money,
+}
+
+/// Everything the funding gate reads at activation (I2, FR-FIN-04, FR-FIN-06); passed in so the aggregate
+/// never reads a store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivationInputs {
+    /// Customer-side facts of the invoice.
+    pub invoice: InvoiceSnapshot,
+    /// Evidence behind the offer, with grades and capture times.
+    pub evidence: Vec<EvidenceRef>,
+    /// Program terms.
+    pub terms: ProgramTerms,
+    /// The factor's book position.
+    pub book: BookExposure,
+}
+
+/// A supplier's proposal to sell one invoice to one factor, with evidence attached (SRS 1.3, FR-FIN-01).
+/// The invoice key is in clear here: it travels point to point to that factor only (D-06).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// Identifier of the purchase the offer creates (derived by the app, D-49.2).
+    pub purchase_id: PurchaseId,
+    /// Program the offer belongs to.
+    pub program_id: ProgramId,
+    /// Factor the offer is addressed to.
+    pub factor: ParticipantId,
+    /// Invoice key (clear).
+    pub invoice_key: InvoiceKey,
+    /// Face amount.
+    pub face: Money,
+    /// Requested advance (FR-FIN-05).
+    pub requested_advance: Money,
+    /// Attached evidence IDs.
+    pub evidence: Vec<EvidenceId>,
+}
+
+/// Purchase aggregate: a factor's ownership of one invoice, from offer to a terminal state (SRS 3.2, 5.1).
+/// Saved with optimistic concurrency (NFR-06).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Purchase {
+    id: PurchaseId,
+    program_id: ProgramId,
+    factor: ParticipantId,
+    invoice_key: InvoiceKey,
+    face: Money,
+    advance: Money,
+    evidence: Vec<EvidenceId>,
+    state: PurchaseState,
+    reject_reason: Option<RejectReason>,
+    tag: Option<Tag>,
+    registration: Option<LeafIndex>,
+    receipts: Vec<Receipt>,
+    version: u64,
+}
+
+impl Purchase {
+    /// Creates an Offered purchase from an Offer (FR-FIN-01); raises `OfferSubmitted`. The purchase exists
+    /// even when it is then rejected for amount or status (D-06).
+    pub fn submit(_offer: Offer, _now: Instant) -> Result<(Purchase, Vec<Event>), FinancingError> {
+        todo!("L2a: FR-FIN-01")
+    }
+
+    /// Purchase identifier.
+    pub fn id(&self) -> &PurchaseId {
+        &self.id
+    }
+
+    /// Owning program.
+    pub fn program_id(&self) -> &ProgramId {
+        &self.program_id
+    }
+
+    /// Owning factor.
+    pub fn factor(&self) -> &ParticipantId {
+        &self.factor
+    }
+
+    /// Invoice key (clear; factor-local, D-06).
+    pub fn invoice_key(&self) -> &InvoiceKey {
+        &self.invoice_key
+    }
+
+    /// Face amount.
+    pub fn face(&self) -> Money {
+        self.face
+    }
+
+    /// Advance amount.
+    pub fn advance(&self) -> Money {
+        self.advance
+    }
+
+    /// Attached evidence IDs.
+    pub fn evidence(&self) -> &[EvidenceId] {
+        &self.evidence
+    }
+
+    /// Current state.
+    pub fn state(&self) -> PurchaseState {
+        self.state
+    }
+
+    /// Stored rejection reason, when Rejected (D-06).
+    pub fn reject_reason(&self) -> Option<RejectReason> {
+        self.reject_reason
+    }
+
+    /// Registered tag, once registered.
+    pub fn tag(&self) -> Option<&Tag> {
+        self.tag.as_ref()
+    }
+
+    /// Register leaf held by this purchase, once registered.
+    pub fn registration(&self) -> Option<LeafIndex> {
+        self.registration
+    }
+
+    /// Receipts recorded so far.
+    pub fn receipts(&self) -> &[Receipt] {
+        &self.receipts
+    }
+
+    /// Optimistic-concurrency version as loaded (NFR-06).
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Offer-time checks without changing state: `AmountMismatch` if face exceeds the approved amount,
+    /// `IneligibleStatus` outside the eligible set, `GradeBelowMinimum`, `AdvanceExceedsRate` (FR-FIN-03,
+    /// FR-FIN-05, I2). On `Err` with [`FinancingError::reject_reason`] the use case calls [`Purchase::reject`].
+    pub fn check_offer(
+        &self,
+        _invoice: &InvoiceSnapshot,
+        _evidence: &[EvidenceRef],
+        _terms: &ProgramTerms,
+        _now: Instant,
+    ) -> Result<(), FinancingError> {
+        todo!("L2a: FR-FIN-03, FR-FIN-05, I2")
+    }
+
+    /// Offered to Verified (SRS 5.1 "evidence ok").
+    pub fn mark_verified(&mut self, _now: Instant) -> Result<Vec<Event>, FinancingError> {
+        todo!("L2a: SRS 5.1")
+    }
+
+    /// Offered or Verified to Rejected with a stored reason (D-06, D-03); raises `PurchaseClosed` with
+    /// outcome Rejected and no registration (FR-FIN-08).
+    pub fn reject(
+        &mut self,
+        _reason: RejectReason,
+        _now: Instant,
+    ) -> Result<Vec<Event>, FinancingError> {
+        todo!("L2a: FR-FIN-02, FR-FIN-08 (D-03, D-06)")
+    }
+
+    /// Verified to Registered on a verified registration receipt (SRS 5.1 "tag appended", D-03, D-22).
+    pub fn mark_registered(
+        &mut self,
+        _receipt: &RegistrationReceipt,
+        _now: Instant,
+    ) -> Result<Vec<Event>, FinancingError> {
+        todo!("L2a: SRS 5.1 (I3)")
+    }
+
+    /// `Activate(receipt, now)`: Registered to Active, enforcing I2 then I3 in that order (FR-FIN-04).
+    /// `StaleEvidence` leaves the purchase Registered (D-03). Also checks FR-FIN-06 concentration. Raises
+    /// `PurchaseActivated`.
+    pub fn activate(
+        &mut self,
+        _receipt: &RegistrationReceipt,
+        _inputs: &ActivationInputs,
+        _now: Instant,
+    ) -> Result<Vec<Event>, FinancingError> {
+        todo!("L2a: FR-FIN-04, FR-FIN-06, I2, I3 (D-03)")
+    }
+
+    /// Records a factor receipt (SRS 3.2 "records factor receipts", I9).
+    pub fn record_receipt(
+        &mut self,
+        _date: Date,
+        _amount: Money,
+        _now: Instant,
+    ) -> Result<Vec<Event>, FinancingError> {
+        todo!("L2a: FR-FIN-07")
+    }
+
+    /// Active to Settled when customer status is Paid and `sum(receipts) >= attributable` (FR-FIN-07, D-06,
+    /// D-01); a partial payment does not settle (`NotSettleable`). Raises `PurchaseClosed`.
+    pub fn try_settle(
+        &mut self,
+        _invoice: &InvoiceSnapshot,
+        _now: Instant,
+    ) -> Result<Vec<Event>, FinancingError> {
+        todo!("L2a: FR-FIN-07 (D-06, D-01)")
+    }
+
+    /// `ClosePurchase{reason}` (D-14): Registered to Withdrawn, Active to Repurchased or Defaulted. Raises
+    /// `PurchaseClosed` so the registry releases the registration (FR-FIN-08).
+    pub fn close(
+        &mut self,
+        _reason: CloseReason,
+        _now: Instant,
+    ) -> Result<Vec<Event>, FinancingError> {
+        todo!("L2a: FR-FIN-07, FR-FIN-08 (D-03, D-06)")
+    }
+
+    /// Terminal outcome of a terminal state, `None` while the purchase is live.
+    pub fn outcome(&self) -> Option<PurchaseOutcome> {
+        todo!("L2a: FR-FIN-08")
+    }
+}

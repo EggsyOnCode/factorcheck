@@ -24,6 +24,7 @@ members = [
   "crates/adapters/zktls",
   "crates/adapters/voprf-client",
   "crates/adapters/taglog",
+  "crates/adapters/normalization-yaml",
   "crates/adapters/anchor-evm",
   "crates/adapters/enclave-host",
   "services/operator",

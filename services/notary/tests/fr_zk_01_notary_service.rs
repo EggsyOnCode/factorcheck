@@ -10,10 +10,10 @@
 //! The full MPC-TLS handshake with this notary is exercised by the zktls and src-portal tests.
 
 use factorcheck_notary::{Config, Server};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const SEED: [u8; 32] = [7u8; 32];
 
@@ -59,13 +59,38 @@ fn fr_zk_01_notary_public_key_is_the_ed25519_key_of_the_seed() {
 
 #[test]
 fn fr_zk_01_notary_shutdown_closes_the_port() {
+    // Flake cause (D-s4-l4tidy-1): once the notary releases its port, a parallel test or process that binds
+    // port 0 can be handed the very same number, so a single "connect must fail" probe sometimes reached that
+    // unrelated listener. The assertions are unchanged in strength: (1) a connection the notary held before
+    // shutdown is closed by it, and (2) the port ends up refusing connections. Step 2 polls, because a foreign
+    // listener that grabbed the freed number is short-lived; a notary that kept its listener would answer for
+    // the whole window and fail.
     let server = start(0, SEED);
     let addr = server.addr();
+    let mut held = TcpStream::connect(addr).expect("connect before shutdown");
     server.shutdown();
-    assert!(
-        TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_err(),
-        "port still accepts after shutdown"
-    );
+
+    held.set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("read timeout");
+    // The notary may have written protocol bytes to the held connection; drain them until the close.
+    let mut buf = [0u8; 256];
+    loop {
+        match held.read(&mut buf) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) if !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => break,
+            Err(e) => panic!("connection held across shutdown still open: {e}"),
+        }
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_ok() {
+        assert!(
+            Instant::now() < deadline,
+            "port still accepts 10 s after shutdown"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
@@ -157,4 +182,114 @@ fn fr_zk_01_notary_binary_rejects_bad_arguments() {
             "{args:?} must exit with usage code 2"
         );
     }
+}
+
+fn args(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn fr_zk_01_notary_run_rejects_bad_arguments_with_usage_code_2() {
+    let seed = hex(&SEED);
+    for list in [
+        vec![],
+        vec!["--port", "0"],
+        vec!["--seed-hex", seed.as_str()],
+        vec!["--port"],
+        vec!["--port", "0", "--seed-hex"],
+        vec!["--port", "70000", "--seed-hex", seed.as_str()],
+        vec!["--port", "0", "--seed-hex", "zz"],
+        vec!["--port", "0", "--seed-hex", &"zz".repeat(32)],
+        vec!["--port", "0", "--seed-hex", &"é".repeat(32)],
+        vec!["--port", "0", "--seed-hex", &"00".repeat(33)],
+        vec!["--port", "0", "--seed-hex", seed.as_str(), "--extra", "1"],
+        vec!["--bogus", "0", "--seed-hex", seed.as_str()],
+    ] {
+        assert_eq!(
+            factorcheck_notary::run(&args(&list)),
+            2,
+            "{list:?} must exit with usage code 2"
+        );
+    }
+}
+
+#[test]
+fn fr_zk_01_notary_run_on_a_taken_port_exits_1() {
+    // Valid arguments get as far as binding; a taken port is a runtime failure (1), not a usage error (2).
+    let first = start(0, SEED);
+    let port = first.addr().port().to_string();
+    let code = factorcheck_notary::run(&args(&["--port", &port, "--seed-hex", &hex(&[3u8; 32])]));
+    assert_eq!(code, 1);
+    first.shutdown();
+}
+
+#[test]
+fn fr_zk_01_notary_survives_a_client_that_speaks_garbage() {
+    let server = start(0, SEED);
+    let addr = server.addr();
+    for junk in [&b"GET / HTTP/1.1\r\n\r\n"[..], &[0u8; 64], &[0xffu8; 4096]] {
+        let mut stream = TcpStream::connect(addr).expect("connect");
+        let _ = stream.write_all(junk);
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        let mut sink = Vec::new();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        let _ = stream.read_to_end(&mut sink);
+    }
+    TcpStream::connect(addr).expect("still accepting after garbage clients");
+    server.shutdown();
+}
+
+#[test]
+fn fr_zk_01_notary_drop_without_shutdown_releases_the_port() {
+    let server = start(0, SEED);
+    let addr = server.addr();
+    drop(server);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_ok() {
+        assert!(Instant::now() < deadline, "port still accepts after drop");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn fr_zk_01_notary_rejects_a_proxy_mode_session_and_keeps_serving() {
+    // The notary only runs MPC-TLS (D-s3-l3b-3, D-s3-l3b-11): a prover asking for proxy mode is refused and
+    // the refusal does not take the service down.
+    use tlsn::config::prover::ProverConfig;
+    use tlsn::config::tls_commit::proxy::ProxyTlsConfig;
+    use tlsn::connection::DnsName;
+    use tlsn::Session;
+    use tokio_util::compat::TokioAsyncReadCompatExt as _;
+
+    let server = start(0, SEED);
+    let addr = server.addr();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let committed = runtime.block_on(async {
+        let stream = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        let (driver, mut handle) = Session::new(stream.compat()).split();
+        let driver = tokio::spawn(driver);
+        let name = DnsName::try_from("portal-a.test").expect("dns name");
+        let config = ProxyTlsConfig::builder()
+            .server_name(name)
+            .build()
+            .expect("proxy config");
+        let prover = handle
+            .new_prover(ProverConfig::builder().build().expect("prover config"))
+            .expect("prover");
+        let outcome = tokio::time::timeout(Duration::from_secs(20), prover.commit(config))
+            .await
+            .expect("the notary answers a proxy request");
+        handle.close();
+        driver.abort();
+        outcome.is_err()
+    });
+    assert!(committed, "proxy mode must be refused");
+    TcpStream::connect(addr).expect("still accepting after a refused proxy session");
+    runtime.shutdown_timeout(Duration::from_secs(2));
+    server.shutdown();
 }

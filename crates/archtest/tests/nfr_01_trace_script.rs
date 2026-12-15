@@ -330,3 +330,203 @@ fn nfr_01_make_trace_is_report_only_and_trace_strict_is_not() {
         "{out}"
     );
 }
+
+// ---- Solidity test names (D-50 lane: FR-ANC-* are covered by forge tests) -------------------------------
+//
+// Expected deliverable: `scripts/trace.sh --sol-tests FILE` (optional, repeatable-free, one file). Each line is a
+// Solidity test name, optionally with whitespace, a trailing `()`, or a `Contract.` / `Contract:` / `path:Contract:`
+// qualifier (so both a grep of `function test*` names and `forge test --list` lines work). Lines whose name does not
+// start with `test_`, `testFuzz_` or `testFail_` (file paths, contract names, helpers) are ignored. For matching,
+// that prefix is stripped, then the usual rule applies (`test_fr_anc_01_x` covers FR-ANC-01, `testFuzz_fr_anc_03_y`
+// covers FR-ANC-03, `test_fr_anc_011_x` covers nothing). The COVERED line reports the Solidity name as written
+// (`COVERED FR-ANC-01 test_fr_anc_01_x`). Names in --tests are NOT prefix-stripped. `make trace` must feed the
+// script a list produced from contracts/test (`forge test --list` or a grep of function names).
+
+const ANC_SRS: &str = "\
+# Fixture SRS
+
+## 10.2 LogAnchor contract (FR-ANC)
+
+| ID | Requirement |
+| --- | --- |
+| FR-ANC-01 | Store. |
+| FR-ANC-02 | Reject smaller. |
+| FR-ANC-03 | Fuzz. |
+| FR-ANC-04 | Adapter. |
+";
+
+fn sol_case(tag: &str, tests: &str, sol: &str) -> (bool, String) {
+    let dir = scratch_dir(&format!("trace-sol-{tag}"));
+    fs::write(dir.join("srs.md"), ANC_SRS).unwrap();
+    fs::write(dir.join("tests.txt"), tests).unwrap();
+    fs::write(dir.join("sol.txt"), sol).unwrap();
+    fs::write(dir.join("deferred.yaml"), "deferred:\n").unwrap();
+    let d = |f: &str| dir.join(f).to_string_lossy().into_owned();
+    run(
+        "bash",
+        &[
+            "scripts/trace.sh",
+            "--srs",
+            &d("srs.md"),
+            "--tests",
+            &d("tests.txt"),
+            "--sol-tests",
+            &d("sol.txt"),
+            "--deferred",
+            &d("deferred.yaml"),
+            "--report-only",
+        ],
+    )
+}
+
+#[test]
+fn nfr_01_trace_sol_tests_cover_ids_through_test_and_testfuzz_prefixes() {
+    let sol = "test_fr_anc_01_publish_two_of_three_stores_record\ntestFuzz_fr_anc_03_threshold_two_of_three\ntest_fr_anc_02_equal_size_rejected\n";
+    let (ok, out) = sol_case("prefix", "", sol);
+    assert!(ok, "{out}");
+    for line in [
+        "COVERED FR-ANC-01 test_fr_anc_01_publish_two_of_three_stores_record",
+        "COVERED FR-ANC-02 test_fr_anc_02_equal_size_rejected",
+        "COVERED FR-ANC-03 testFuzz_fr_anc_03_threshold_two_of_three",
+        "MISSING FR-ANC-04",
+        "SUMMARY covered=3 deferred=0 missing=1 ignored_unlisted=0",
+    ] {
+        assert!(
+            out.lines().any(|l| l.trim() == line),
+            "expected `{line}` in:\n{out}"
+        );
+    }
+}
+
+#[test]
+fn nfr_01_trace_sol_tests_accept_forge_list_and_qualified_lines() {
+    let sol = "\
+test/FrAnc01.t.sol
+  FrAnc01Test
+    test_fr_anc_01_a
+    testFuzz_fr_anc_03_b()
+FrAnc02Test.test_fr_anc_02_c
+test/FrAnc02.t.sol:FrAnc02Test:testFail_fr_anc_04_d
+setUp
+";
+    let (ok, out) = sol_case("forge-list", "", sol);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("SUMMARY covered=4 deferred=0 missing=0 ignored_unlisted=0"),
+        "{out}"
+    );
+    assert!(
+        out.lines()
+            .any(|l| l.trim() == "COVERED FR-ANC-03 testFuzz_fr_anc_03_b"),
+        "{out}"
+    );
+    assert!(
+        out.lines()
+            .any(|l| l.trim() == "COVERED FR-ANC-02 test_fr_anc_02_c"),
+        "{out}"
+    );
+}
+
+#[test]
+fn nfr_01_trace_sol_tests_decoys_do_not_cover() {
+    let sol = "test_fr_anc_011_x\ntestFuzz_fr_anc_02\nfr_anc_03_without_prefix\ntesting_fr_anc_01_x\nhelper_fr_anc_01_y\n";
+    let (ok, out) = sol_case("decoy", "", sol);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("SUMMARY covered=0 deferred=0 missing=4"),
+        "{out}"
+    );
+}
+
+#[test]
+fn nfr_01_trace_test_prefix_is_not_stripped_for_rust_tests() {
+    let (ok, out) = sol_case("rust-nostrip", "test_fr_anc_01_rust_named\n", "");
+    assert!(ok, "{out}");
+    assert!(
+        out.lines().any(|l| l.trim() == "MISSING FR-ANC-01"),
+        "{out}"
+    );
+}
+
+#[test]
+fn nfr_01_trace_sol_tests_missing_file_is_a_usage_error() {
+    let dir = scratch_dir("trace-sol-nofile");
+    fs::write(dir.join("srs.md"), ANC_SRS).unwrap();
+    fs::write(dir.join("t.txt"), "").unwrap();
+    fs::write(dir.join("d.yaml"), "deferred:\n").unwrap();
+    let d = |f: &str| dir.join(f).to_string_lossy().into_owned();
+    let (ok, out) = run(
+        "bash",
+        &[
+            "scripts/trace.sh",
+            "--srs",
+            &d("srs.md"),
+            "--tests",
+            &d("t.txt"),
+            "--deferred",
+            &d("d.yaml"),
+            "--sol-tests",
+            &d("absent.txt"),
+        ],
+    );
+    assert!(!ok, "{out}");
+}
+
+#[test]
+fn nfr_01_trace_real_contract_tests_cover_fr_anc_01_to_03() {
+    let root = workspace_root();
+    let mut names = String::new();
+    for e in fs::read_dir(root.join("contracts/test")).unwrap().flatten() {
+        let t = fs::read_to_string(e.path()).unwrap();
+        for w in t.split("function ").skip(1) {
+            let n: String = w
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            names.push_str(&n);
+            names.push('\n');
+        }
+    }
+    let dir = scratch_dir("trace-sol-real");
+    fs::write(dir.join("tests.txt"), "").unwrap();
+    fs::write(dir.join("sol.txt"), names).unwrap();
+    let (ok, out) = run(
+        "bash",
+        &[
+            "scripts/trace.sh",
+            "--srs",
+            root.join("docs/srs.md").to_str().unwrap(),
+            "--tests",
+            dir.join("tests.txt").to_str().unwrap(),
+            "--sol-tests",
+            dir.join("sol.txt").to_str().unwrap(),
+            "--deferred",
+            root.join("docs/trace-deferred.yaml").to_str().unwrap(),
+            "--report-only",
+        ],
+    );
+    assert!(ok, "{out}");
+    for id in ["FR-ANC-01", "FR-ANC-02", "FR-ANC-03", "FR-ANC-04"] {
+        assert!(
+            out.lines()
+                .any(|l| l.starts_with(&format!("COVERED {id} test"))),
+            "{id}:\n{out}"
+        );
+    }
+}
+
+#[test]
+fn nfr_01_make_trace_feeds_solidity_test_names_to_the_script() {
+    for target in ["trace", "trace-strict"] {
+        let (ok, out) = run("make", &["-n", target]);
+        assert!(ok, "{out}");
+        assert!(
+            out.contains("--sol-tests"),
+            "make {target} must pass --sol-tests:\n{out}"
+        );
+        assert!(
+            out.contains("forge test --list") || out.contains("contracts/test"),
+            "make {target} must derive the list from contracts/test:\n{out}"
+        );
+    }
+}

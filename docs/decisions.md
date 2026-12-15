@@ -323,6 +323,8 @@ Context: NFR-15 asks for at least 90 percent line coverage on domain and app, bu
 Decision: until the Stage 4 gate, a lane's exit gate requires at least 90 percent line coverage on the files that lane implemented (read from the `cargo llvm-cov --json` report). From the Stage 4 gate on, whole-crate at least 90 percent on `domain` and `app`. No coverage exclusions and no lint suppressions at any stage.
 Consequences: NFR-15; `docs/plan.md` lane gates. `make ci` at Stage 0 fails the whole-crate coverage step while `todo!()` bodies exist; that is expected and is not a lane failure.
 
+Clarification (orchestrator, 2026-12-15, pending user review): in `lanes` mode the 90% threshold applies to the aggregate over all listed files (sum covered × 100 ≥ 90 × sum total), matching whole-crate measurement; per-file figures are printed; a listed file missing from disk or from the report always fails. Mechanism: `scripts/coverage-scope.sh` and `docs/coverage-scope.yaml` (S0a, 2108dfa).
+
 ## D-40: `regex` is allowed in the domain  (CONFIRMED, user, 2026-12-15)
 Decision: the `regex` crate (pinned, `default-features = false`, features limited to what `regex_replace` needs) is allowed in `crates/domain` for the normalization profile `regex_replace` op (D-02). The vectors lane adds regex cases to `testdata/vectors/`.
 Consequences: SRS 6.1 `[AMENDED D-40]`; archtest allowlist (S0a lane). Resolves old D-S0b-2.

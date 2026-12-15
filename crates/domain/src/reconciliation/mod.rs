@@ -300,7 +300,7 @@ pub struct InvoiceEntry {
     /// Credited amount (I10).
     pub credited: Money,
     /// Evidence proofs the enclave verifies itself (FR-REC-03, D-44). There is no grade field in the
-    /// input: the grade is the result of [`EvidenceVerification::verified_grade`], and entries below the
+    /// input: the grade and the facts are the result of [`EvidenceVerification::verified_evidence`], and entries below the
     /// program minimum grade are ignored (FR-REC-03).
     pub evidence: Vec<EvidenceItem>,
 }
@@ -629,9 +629,44 @@ impl RunOutput {
 /// the grade is established inside the enclave, never taken from the host or the participant. Pure given its
 /// inputs (the trust roots are fixed at construction).
 pub trait EvidenceVerification {
-    /// Verifies the item's presentation or signed message and returns its grade (FR-SRC-02, D-05).
-    /// An item that fails verification is an error and its invoice is ignored by the engine.
-    fn verified_grade(&self, item: &EvidenceItem) -> Result<EvidenceGrade, ReconciliationError>;
+    /// Verifies the item's presentation or signed message and returns everything the proof established:
+    /// grade, capture time, customer, invoice key and the stated amounts and status (FR-SRC-02, D-05,
+    /// D-s4-l4enclavefacts-1). An item that fails verification is an error and the engine ignores it.
+    fn verified_evidence(
+        &self,
+        item: &EvidenceItem,
+    ) -> Result<VerifiedEvidence, ReconciliationError>;
+}
+
+/// The status facts a verified item states (D-s4-l4enclavefacts-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerifiedStatus {
+    /// Customer-side status.
+    pub status: InvoiceStatus,
+    /// Paid amount, when stated.
+    pub paid: Option<Money>,
+    /// Customer paid date, when stated.
+    pub paid_date: Option<Date>,
+}
+
+/// Everything one verified evidence item proved (D-s4-l4enclavefacts-1, FR-REC-03). The checks use these
+/// values, never the ones the supplier typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerifiedEvidence {
+    /// Grade of the item (FR-SRC-02, D-05).
+    pub grade: EvidenceGrade,
+    /// Verified session or message time.
+    pub captured_at: Instant,
+    /// Customer derived from the verified facts.
+    pub customer: CustomerId,
+    /// Invoice key derived from the verified customer, PO and reference.
+    pub invoice_key: InvoiceKey,
+    /// Whether the source reports payment at all (D-47), from the source configuration.
+    pub paid_status_reported: bool,
+    /// Approved amount, when the item states it.
+    pub approved: Option<Money>,
+    /// Status facts, when the item states them.
+    pub status: Option<VerifiedStatus>,
 }
 
 /// Runs I8, I9, I10, the early-repayment flag and the program concentration check over the joined inputs

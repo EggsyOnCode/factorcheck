@@ -206,3 +206,11 @@ files:
     lane: s4-l4node
   - path: crates/node/src/node.rs
     lane: s4-l4nodetests
+  - path: crates/domain/src/reconciliation/mod.rs
+    lane: s4-l4enclavefacts
+  - path: crates/domain/src/reconciliation/check.rs
+    lane: s4-l4enclavefacts
+  - path: crates/node/src/verify.rs
+    lane: s4-l4enclavefacts
+  - path: crates/node/src/node.rs
+    lane: s4-l4enclavefacts

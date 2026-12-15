@@ -1,0 +1,10 @@
+{ "schema_version": 1,
+  "rows": [
+    { "purchase_id": "000102030405060708090a0b0c0d0e0f", "invoice_key_ref": "6ab9f1eb8f7d3388f4f9d586f66e99fd54080df2c446f0e58668b09c08a16dd0", "face_minor": "100000", "outstanding_minor": "80000", "receipt_date": "2026-03-04", "receipt_minor": "20000" },
+    { "purchase_id": "101112131415161718191a1b1c1d1e1f", "invoice_key_ref": "015f7e6bc5aeaf483724089e9252cc13b50951a6b69412522765cff4d780306e", "face_minor": "250050", "outstanding_minor": "250050" },
+    { "purchase_id": "202122232425262728292a2b2c2d2e2f", "invoice_key_ref": "2f5052c9fd15b19a18c584d01363568198613f0c34e84409ef7938709a159ec2", "face_minor": "0", "outstanding_minor": "0", "receipt_date": "2026-04-01", "receipt_minor": "0" }
+  ],
+  "receivables": [
+    { "customer_id": "E123456789", "period_start": "2026-01-01", "period_end": "2026-03-31", "opening_minor": "500000", "closing_minor": "430000" },
+    { "customer_id": "D987654321", "period_start": "2026-01-01", "period_end": "2026-03-31", "opening_minor": "0", "closing_minor": "12000" }
+  ] }

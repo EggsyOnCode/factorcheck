@@ -478,3 +478,19 @@ Decision: preimage = `EVENT_ID_DOMAIN` ASCII bytes, then a one-byte aggregate va
 
 ### D-s1-l1a-6: Supported date range and `trim` set  (PROVISIONAL)
 Decision: `Date` supports 0001-01-01 to 9999-12-31 (days -719 162 to 2 932 896); `from_days`, `from_ymd` and `Instant::date` outside it return `InvalidDate`. `trim` removes ASCII space, tab, CR, LF and FF (the set in `docs/wire/normalization-profile.md`); control characters cannot occur in raw input, so in practice only space matters.
+
+## D-s1-l1d-1: Mock bank export format  (PROVISIONAL)
+Context: FR-SRC-08 asks for bank inflow and outflow records; no export format is specified anywhere.
+Decision: CSV with banner `# factorcheck-bank schema_version=1` and columns `date, amount_minor, direction (in|out), counterparty_hash (SHA-256 hex), reference`, defined in `docs/wire/bank.md`. The mock bank (later lane) produces it. Consequences: FR-SRC-08; lane L1d.
+
+## D-s1-l1d-2: Evidence shape and paid_status_reported for bank and factor-book  (PROVISIONAL)
+Decision: records from both adapters carry source type `Bank` or `FactorBook`, method `Unverified` (neither is a signed or notarized message; grade C by D-05), `captured_at` as given to the adapter, `proof_ref` = SHA-256 of `raw` (FR-ZK-05), `raw` = the exact data line (CSV) or the compact JSON of the row object (JSON). `paid_status_reported()` is false for both (they report no invoice status, so `NotPaid` becomes `Unknown`, D-47). Consequences: FR-SRC-01, FR-SRC-02, D-47.
+
+## D-s1-l1d-3: Adapter construction and scope  (PROVISIONAL)
+Decision: adapters are constructed from the export bytes (`BankAdapter::new(source_id, captured_at, bytes)`, `FactorBookAdapter::from_csv` / `from_json`) and `fetch` ignores `FetchScope` filters (customer, references, since): a file export has no such axes. Free `parse_*` functions expose the same parsing. Consequences: lane L1d.
+
+## D-s1-l1d-4: Factor-book adapter API  (PROVISIONAL)
+Decision: `parse_factor_book_csv`, `parse_receivables_csv`, `parse_factor_book_json` (rows, then receivables) return `Vec<SourceRecord>`; facts are `FactorBookRow` and `Receivables` (D-49.21). In JSON an absent receipt is omitted (null is malformed, `docs/wire/encoding.md`). Consequences: FR-SRC-09; lane L1d.
+
+## D-s1-l1d-5: Error mapping for FR-SRC-10  (PROVISIONAL)
+Decision: structural problems and unparsable values are `Malformed`; version != 1 is `UnsupportedSchemaVersion`; an unknown column or key, a negative amount, a half-filled receipt (the empty field is named), a period ending before it starts, and a bank direction other than in/out are `RejectedField` with the schema field name only. One bad row fails the whole export. No business rule is applied. Consequences: FR-SRC-10; lane L1d.

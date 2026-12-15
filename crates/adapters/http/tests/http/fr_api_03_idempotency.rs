@@ -282,3 +282,39 @@ fn fr_api_03_a_replay_cannot_be_read_by_another_participant() {
     assert_eq!(r.header("idempotent-replay"), None);
     assert_eq!(w.fake.call_count(), 2);
 }
+
+#[test]
+fn fr_api_03_concurrent_requests_with_one_key_run_the_use_case_exactly_once() {
+    // The use case is slow and call-counting, so a check-then-run that is not atomic per key lets every
+    // thread past the lookup before any stores (D-s4-l4node-4). Nothing in the fake absorbs duplicates.
+    const N: usize = 8;
+    let w = World::new();
+    w.fake
+        .delay_ms
+        .store(150, std::sync::atomic::Ordering::SeqCst);
+    let body = offer_body(&w);
+    let target = offers(&w);
+    let barrier = std::sync::Barrier::new(N);
+    let responses: Vec<_> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..N)
+            .map(|_| {
+                s.spawn(|| {
+                    barrier.wait();
+                    w.post(&w.factor, &target, &body, "same-key")
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("thread"))
+            .collect()
+    });
+    assert_eq!(w.fake.call_count(), 1, "one effect for one idempotency key");
+    assert!(responses.iter().all(|r| r.status == 201));
+    assert!(responses.iter().all(|r| r.body == responses[0].body));
+    let replays = responses
+        .iter()
+        .filter(|r| r.header("idempotent-replay") == Some("true"))
+        .count();
+    assert_eq!(replays, N - 1);
+}

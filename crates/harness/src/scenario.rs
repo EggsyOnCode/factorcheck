@@ -382,6 +382,8 @@ pub(crate) struct InvoiceDef {
     pub paid: Option<i128>,
     pub paid_date: Option<Date>,
     pub paid_status_reported: bool,
+    /// The portal serves TLS 1.3 only (`tls: "1.3"`); false for TLS 1.2 and for non-portal routes.
+    pub tls13: bool,
     /// False for an invoice only the supplier talks about (fabricate, F1): the customer has no record of it.
     pub in_truth: bool,
 }
@@ -433,10 +435,16 @@ pub(crate) enum Action {
         start: Date,
         end: Date,
     },
-    OperatorFault,
-    Probe,
+    OperatorFault {
+        operator: u8,
+    },
+    Probe {
+        factor: String,
+        guesses: u64,
+    },
     SetPortalTls {
         invoice: String,
+        tls13: bool,
     },
 }
 
@@ -452,8 +460,8 @@ impl Action {
             Action::CustomerEvent { .. } => "customer_event",
             Action::Tick => "tick",
             Action::ScheduleRun { .. } => "schedule_run",
-            Action::OperatorFault => "operator_fault",
-            Action::Probe => "probe",
+            Action::OperatorFault { .. } => "operator_fault",
+            Action::Probe { .. } => "probe",
             Action::SetPortalTls { .. } => "set_portal_tls",
         }
     }
@@ -781,6 +789,7 @@ fn build_invoice(raw: &RawInvoice, handles: &Handles) -> Result<InvoiceDef, Scen
         paid: raw.paid_minor.as_ref().map(amount).transpose()?,
         paid_date: raw.paid_date.as_deref().map(parse_date).transpose()?,
         paid_status_reported: raw.paid_status_reported.unwrap_or(route != Route::Cxml),
+        tls13: raw.tls.as_deref() == Some("1.3"),
         in_truth: true,
     })
 }
@@ -839,6 +848,7 @@ fn build_behavior(
                 paid: None,
                 paid_date: None,
                 paid_status_reported: true,
+                tls13: false,
                 in_truth: false,
             });
             Ok(Behavior::Fabricate {
@@ -1016,21 +1026,28 @@ fn build_action(raw: &RawEntry, handles: &Handles) -> Result<Action, ScenarioErr
                 require(&a.fault, "operator_fault.fault")?,
                 &["equivocate"],
             )?;
-            Ok(Action::OperatorFault)
+            Ok(Action::OperatorFault {
+                operator: u8::try_from(operator).map_err(|_| invalid("operator must be 1 to 3"))?,
+            })
         }
         "probe" => {
             let factor = require(&a.factor, "probe.factor")?;
             handles.factor(factor)?;
-            if *require(&a.guesses, "probe.guesses")? < 0 {
-                return Err(invalid("guesses must not be negative"));
-            }
-            Ok(Action::Probe)
+            let guesses = *require(&a.guesses, "probe.guesses")?;
+            Ok(Action::Probe {
+                factor: factor.clone(),
+                guesses: u64::try_from(guesses)
+                    .map_err(|_| invalid("guesses must not be negative"))?,
+            })
         }
         _ => {
             let invoice = invoice("set_portal_tls")?;
             let tls = require(&a.tls, "set_portal_tls.tls")?;
             one_of("tls", tls, &["1.2", "1.3"])?;
-            Ok(Action::SetPortalTls { invoice })
+            Ok(Action::SetPortalTls {
+                invoice,
+                tls13: tls == "1.3",
+            })
         }
     }
 }

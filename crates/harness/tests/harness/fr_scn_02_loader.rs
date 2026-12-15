@@ -159,7 +159,7 @@ fn fr_scn_02_bad_enums_are_invalid() {
         ScenarioErrorKind::InvalidValue
     );
     assert_eq!(
-        err_kind(&base().replace("tls: \"1.3\"", "tls: \"1.1\"")),
+        err_kind(&base().replace("tls: \"1.2\"", "tls: \"1.1\"")),
         ScenarioErrorKind::InvalidValue
     );
     assert_eq!(
@@ -235,7 +235,7 @@ fn fr_scn_02_equal_at_is_allowed() {
 
 #[test]
 fn fr_scn_02_duplicate_handles_are_invalid() {
-    let y = base().replace("invoices:\n", "invoices:\n  - { handle: inv-1, customer: retailer-a, customer_ref: \"INV-0002\", po_no: \"PO-2\", supplier_number: \"S-2\", original_minor: \"5\", approved_minor: \"5\", status: approved, route: portal, tls: \"1.3\" }\n");
+    let y = base().replace("invoices:\n", "invoices:\n  - { handle: inv-1, customer: retailer-a, customer_ref: \"INV-0002\", po_no: \"PO-2\", supplier_number: \"S-2\", original_minor: \"5\", approved_minor: \"5\", status: approved, route: portal, tls: \"1.2\" }\n");
     assert_eq!(err_kind(&y), ScenarioErrorKind::InvalidValue);
     let y = scenario_yaml("st02-double-sale").replace("handle: factor-b", "handle: factor-a");
     assert_eq!(err_kind(&y), ScenarioErrorKind::InvalidValue);
@@ -249,18 +249,25 @@ fn fr_scn_02_program_needs_at_least_one_factor() {
     assert!(Scenario::from_yaml(&y).is_err());
 }
 
+/// st04 on the cXML route (the shipped st04 uses the portal route so the real node can verify its evidence).
+fn cxml_variant() -> String {
+    scenario_yaml("st04-lifecycle")
+        .replace("route: portal\n    tls: \"1.2\"\n", "route: cxml\n")
+        .replace("source: portal", "source: cxml")
+}
+
 #[test]
 fn fr_scn_02_paid_status_reported_defaults_follow_d_47() {
     let portal = Scenario::from_yaml(&base()).expect("load");
     assert_eq!(portal.paid_status_reported("inv-1"), Some(true));
-    let cxml = Scenario::from_yaml(&scenario_yaml("st04-lifecycle")).expect("load");
+    let cxml = Scenario::from_yaml(&cxml_variant()).expect("load");
     assert_eq!(cxml.paid_status_reported("inv-1"), Some(false));
     assert_eq!(cxml.paid_status_reported("nope"), None);
 }
 
 #[test]
 fn fr_scn_02_explicit_paid_status_reported_overrides_the_route_default() {
-    let y = scenario_yaml("st04-lifecycle").replace(
+    let y = cxml_variant().replace(
         "route: cxml\n",
         "route: cxml\n    paid_status_reported: true\n",
     );
@@ -284,7 +291,7 @@ fn fr_scn_02_explicit_paid_status_reported_overrides_the_route_default() {
 
 #[test]
 fn fr_scn_02_ubl_route_reports_paid_by_default() {
-    let y = base().replace("route: portal\n    tls: \"1.3\"\n", "route: ubl\n");
+    let y = base().replace("route: portal\n    tls: \"1.2\"\n", "route: ubl\n");
     assert_eq!(
         Scenario::from_yaml(&y)
             .expect("load")

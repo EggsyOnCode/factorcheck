@@ -3,8 +3,8 @@
 //! `factorcheck serve --config <file>` runs a node (`factorcheck_node::Node`) on loopback. The other commands
 //! use the node named by `FACTORCHECK_NODE` (with the keyring file named by `FACTORCHECK_KEYRING`) through
 //! `RemoteServices`; without `FACTORCHECK_NODE` the use-case commands answer `port.unavailable`, while the
-//! commands that need no state (`log audit --leaves`, `enclave verify`, help) work in full. Scenario, prove
-//! and bench use the not-wired delegates until their lanes land.
+//! commands that need no state (`log audit --leaves`, `enclave verify`, help) work in full. `scenario run` replays on the harness (`factorcheck_harness`) and `prove` runs the supplier-side
+//! prover; `bench` uses the not-wired delegate until its lane lands.
 
 use factorcheck_app::{
     AlertView, AuditReport, ClosePurchase, ConsentToDisclose, CreateProgram, EvidenceService,
@@ -14,6 +14,8 @@ use factorcheck_app::{
 };
 use factorcheck_app::{LogRecord, LogSink};
 use factorcheck_cli::{run, NotWired, Services};
+
+mod delegates;
 use factorcheck_clock::SystemClock;
 use factorcheck_domain::shared::{
     ConsistencyProof, EvidenceId, InclusionProof, Instant, LeafIndex, ParticipantId, ProgramId,
@@ -258,6 +260,11 @@ fn name_the_node(stderr: &str, addr: SocketAddr) -> String {
     body.to_string() + "\n"
 }
 
+/// Whether `stderr` is the error body of a `cli.usage` error.
+fn is_usage_error(stderr: &str) -> bool {
+    serde_json::from_str::<Value>(stderr).is_ok_and(|body| body["error"]["code"] == "cli.usage")
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("serve") {
@@ -285,12 +292,18 @@ fn main() -> ExitCode {
         financing,
         registry,
         reconciliation,
-        scenario: &NotWired,
-        prover: &NotWired,
+        scenario: &delegates::HarnessRunner,
+        prover: &delegates::PortalProver,
         bench: &NotWired,
         clock: &clock,
     };
     let outcome = run(&args, &services);
+    // A delegate reports a missing argument as `cli.usage`; the exit code of a usage error is 2.
+    let code = if outcome.code == 1 && is_usage_error(&outcome.stderr) {
+        2
+    } else {
+        outcome.code
+    };
     let stderr = match &remote {
         Some((_, addr)) => name_the_node(&outcome.stderr, *addr),
         None => outcome.stderr,
@@ -298,5 +311,5 @@ fn main() -> ExitCode {
     // A closed pipe is not an error worth a panic; the exit code still reports the result.
     let _ = std::io::stdout().write_all(outcome.stdout.as_bytes());
     let _ = std::io::stderr().write_all(stderr.as_bytes());
-    ExitCode::from(outcome.code)
+    ExitCode::from(code)
 }

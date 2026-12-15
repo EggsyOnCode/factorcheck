@@ -62,6 +62,8 @@ pub struct Report {
     pub(crate) scenario: String,
     pub(crate) timeline: Vec<TimelineRow>,
     pub(crate) strategies: Vec<StrategyReport>,
+    /// Modelling notes, Markdown only: the JSON schema is frozen.
+    pub(crate) notes: Vec<String>,
 }
 
 /// A JSON value restricted to what canonical JSON allows. Objects are ordered maps, so keys come out sorted by
@@ -259,6 +261,12 @@ impl Report {
                 "| {} | {} | {} | {} | {} |",
                 row.index, row.action, outcome, code, row.tree_size
             );
+        }
+        if !self.notes.is_empty() {
+            out.push_str("\n## Modelling notes\n\n");
+            for note in &self.notes {
+                let _ = writeln!(out, "- {note}");
+            }
         }
         for s in &self.strategies {
             let _ = writeln!(out, "\n## Strategy {}\n", s.name);

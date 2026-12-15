@@ -35,6 +35,12 @@ pub const SELF_TESTS: [&str; 4] = [
 /// 2026-03-02T10:00:00Z in epoch milliseconds.
 pub const MAR_2_10H_MS: i64 = 1_772_445_600_000;
 
+/// Face amounts (minor units) of invoices INV-0001 / PO-1 for which a presentation recorded at
+/// 2026-03-02T10:00:00Z exists under testdata/presentations. A replay on the real components needs a recording
+/// that shows the exact amount at the scenario instant (TIME RULING: no replay faketime, no negative age), so
+/// generated scenarios that replay draw their face amount from this set only.
+pub const RECORDED_FACES: [i128; 1] = [100_000];
+
 // ---- JSON Schema subset ---------------------------------------------------------------------------------
 
 pub fn validate(root: &Value, schema: &Value, value: &Value) -> Result<(), String> {
@@ -239,7 +245,7 @@ program:\n  key_epoch: 1\n  terms:\n    eligible_statuses: [approved, scheduled]
         y.push_str(&format!("  - {{ handle: factor-{f} }}\n"));
     }
     y.push_str(&format!(
-        "invoices:\n  - handle: inv-1\n    customer: retailer-a\n    customer_ref: \"INV-0001\"\n    po_no: \"PO-1\"\n    supplier_number: \"S-1\"\n    original_minor: \"{face}\"\n    approved_minor: \"{face}\"\n    status: approved\n    route: portal\n    tls: \"1.3\"\nsupplier_behavior: []\ntimeline:\n  - {{ at: \"2026-03-02T10:00:00Z\", actor: supplier, action: ingest, args: {{ invoice: inv-1, source: portal }} }}\n"
+        "invoices:\n  - handle: inv-1\n    customer: retailer-a\n    customer_ref: \"INV-0001\"\n    po_no: \"PO-1\"\n    supplier_number: \"S-1\"\n    original_minor: \"{face}\"\n    approved_minor: \"{face}\"\n    status: approved\n    route: portal\n    tls: \"1.2\"\nsupplier_behavior: []\ntimeline:\n  - {{ at: \"2026-03-02T10:00:00Z\", actor: supplier, action: ingest, args: {{ invoice: inv-1, source: portal }} }}\n"
     ));
     for f in 0..sold_to.min(factors) {
         y.push_str(&format!(

@@ -1,0 +1,32 @@
+schema_version: 1
+id: w08-tls13-only-portal
+title: Wire, TLS 1.3-only portal
+description: The portal route negotiates only TLS 1.3 (FR-ZK-04); ingest fails with ErrUnsupportedTls and no purchase is funded.
+customers:
+  - { handle: retailer-a, customer_id: E123456789, profile: "retailer-a@3" }
+program:
+  key_epoch: 1
+  terms:
+    eligible_statuses: [approved, scheduled]
+    min_grade: A
+    advance_rate_bp: 8000
+    concentration_limit_bp: 10000
+    remittance_window_business_days: 5
+    evidence_freshness_secs: 86400
+    roll_forward_tolerance_minor: "0"
+factors:
+  - { handle: factor-a, label: "Factor A" }
+invoices:
+  - handle: inv-1
+    customer: retailer-a
+    customer_ref: "INV-0001"
+    po_no: "PO-1"
+    supplier_number: "S-1"
+    original_minor: "100000"
+    approved_minor: "100000"
+    status: approved
+    route: portal
+    tls: "1.3"
+supplier_behavior: []
+timeline:
+  - { at: "2026-03-02T10:00:00Z", actor: supplier, action: ingest, args: { invoice: inv-1, source: portal }, expect: { error: "source.unsupported_tls" } }

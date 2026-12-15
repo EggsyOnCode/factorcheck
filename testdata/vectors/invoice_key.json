@@ -1,0 +1,125 @@
+{
+  "source": "scripts/vectors/key_leaf_gen.py; FR-INV-03, D-02, D-36, D-31",
+  "formula": "SHA-256(\"factorcheck/v1\" || customer_id || 0x1f || po_no || 0x1f || customer_invoice_ref)",
+  "prefix_hex": "666163746f72636865636b2f7631",
+  "note": "inputs are already normalized (D-48: ASCII trim/uppercase only); the key function applies no normalization",
+  "cases": [
+    {
+      "name": "ein_basic",
+      "note": "EIN customer id",
+      "customer_id": "E123456789",
+      "customer_id_hex": "45313233343536373839",
+      "po_no_hex": "504f2d31303031",
+      "customer_invoice_ref_hex": "494e562d323032342d30303031",
+      "preimage_hex": "666163746f72636865636b2f7631453132333435363738391f504f2d313030311f494e562d323032342d30303031",
+      "invoice_key": "bf6a3ffe3679e56009ecc79b95f040b7481b456a93562aac212b3d173ec17004"
+    },
+    {
+      "name": "duns_basic",
+      "note": "DUNS customer id",
+      "customer_id": "D987654321",
+      "customer_id_hex": "44393837363534333231",
+      "po_no_hex": "504f2d31303031",
+      "customer_invoice_ref_hex": "494e562d323032342d30303031",
+      "preimage_hex": "666163746f72636865636b2f7631443938373635343332311f504f2d313030311f494e562d323032342d30303031",
+      "invoice_key": "c3d38552d2f6bddef9bbe03dc100128a742170fa2b27b82afa96625ce7309458"
+    },
+    {
+      "name": "ein_leading_zeros",
+      "note": "leading zeros preserved in already-normalized input",
+      "customer_id": "E000000001",
+      "customer_id_hex": "45303030303030303031",
+      "po_no_hex": "30303030313233",
+      "customer_invoice_ref_hex": "303030303435",
+      "preimage_hex": "666163746f72636865636b2f7631453030303030303030311f303030303132331f303030303435",
+      "invoice_key": "872bbc057401e0d0bb69513756ef23663891866aba90ab380213cfeb84e4529a"
+    },
+    {
+      "name": "duns_all_zeros",
+      "note": "minimal fields",
+      "customer_id": "D000000000",
+      "customer_id_hex": "44303030303030303030",
+      "po_no_hex": "30",
+      "customer_invoice_ref_hex": "30",
+      "preimage_hex": "666163746f72636865636b2f7631443030303030303030301f301f30",
+      "invoice_key": "a6b5e9f3bdf106eef82741f79d31f793aab1d1e8828d6ad9de8146fa92816ff8"
+    },
+    {
+      "name": "ref_64_bytes",
+      "note": "64-byte customer_invoice_ref",
+      "customer_id": "E123456789",
+      "customer_id_hex": "45313233343536373839",
+      "po_no_hex": "504f2d31",
+      "customer_invoice_ref_hex": "52525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252",
+      "preimage_hex": "666163746f72636865636b2f7631453132333435363738391f504f2d311f52525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252",
+      "invoice_key": "501b08ac72feb6759d6509ef5ca7bbe189dd816514c02a4254aca824f76d9134"
+    },
+    {
+      "name": "po_64_bytes",
+      "note": "64-byte po_no",
+      "customer_id": "D123456789",
+      "customer_id_hex": "44313233343536373839",
+      "po_no_hex": "50505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050",
+      "customer_invoice_ref_hex": "494e562d39",
+      "preimage_hex": "666163746f72636865636b2f7631443132333435363738391f505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050501f494e562d39",
+      "invoice_key": "62dfe61b55fa6655f8ed80747e81a679c3b83ae388a4da9a8f817b936f429215"
+    },
+    {
+      "name": "both_64_bytes",
+      "note": "both fields 64 bytes",
+      "customer_id": "E999999999",
+      "customer_id_hex": "45393939393939393939",
+      "po_no_hex": "50505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050",
+      "customer_invoice_ref_hex": "52525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252",
+      "preimage_hex": "666163746f72636865636b2f7631453939393939393939391f505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050501f52525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252",
+      "invoice_key": "94400a59b846ec93cef674c1bea2a80301c7fbb31207e2c875c29b2c11872a94"
+    },
+    {
+      "name": "uppercased_from_mixed_case",
+      "note": "raw 'po-abc-7' and 'inv/ab-12' shown already ASCII-uppercased; normalization is not applied by the key function",
+      "customer_id": "E123456789",
+      "customer_id_hex": "45313233343536373839",
+      "po_no_hex": "504f2d4142432d37",
+      "customer_invoice_ref_hex": "494e562f41422d3132",
+      "preimage_hex": "666163746f72636865636b2f7631453132333435363738391f504f2d4142432d371f494e562f41422d3132",
+      "invoice_key": "b9483ac5706e83234752c0eefe3c8e1965fa546e933e4373bb0f19180a276894"
+    },
+    {
+      "name": "non_ascii_passthrough",
+      "note": "non-ASCII bytes pass through unchanged (D-48); UTF-8 bytes of the inputs",
+      "customer_id": "D123456789",
+      "customer_id_hex": "44313233343536373839",
+      "po_no_hex": "504f2dc3a9",
+      "customer_invoice_ref_hex": "52c3a9662de4b8ad",
+      "preimage_hex": "666163746f72636865636b2f7631443132333435363738391f504f2dc3a91f52c3a9662de4b8ad",
+      "invoice_key": "f7e1e000e9c695dd968755b8ca68c3291e66b8dfc3dd22fca1907d0270078889"
+    },
+    {
+      "name": "empty_fields",
+      "note": "empty normalized fields (key function is total)",
+      "customer_id": "E123456789",
+      "customer_id_hex": "45313233343536373839",
+      "po_no_hex": "",
+      "customer_invoice_ref_hex": "",
+      "preimage_hex": "666163746f72636865636b2f7631453132333435363738391f1f",
+      "invoice_key": "2466be4ac729d4a1f35443d459dc968e5ab57d1e3b928de2fd67b1b97245c306"
+    }
+  ],
+  "must_reject_before_derivation": [
+    {
+      "field": "customer_invoice_ref",
+      "value_hex": "494e560a31",
+      "reason": "control character < 0x20 (LF)"
+    },
+    {
+      "field": "po_no",
+      "value_hex": "504f1f31",
+      "reason": "control character < 0x20 (0x1f is the separator)"
+    },
+    {
+      "field": "customer_invoice_ref",
+      "value_hex": "410031",
+      "reason": "control character < 0x20 (NUL)"
+    }
+  ]
+}

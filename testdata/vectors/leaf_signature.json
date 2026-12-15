@@ -1,0 +1,89 @@
+{
+  "source": "scripts/vectors/key_leaf_gen.py; FR-REG-07, D-07, D-37, D-31",
+  "layout": "tag[32] || epoch u32 BE || type u8 (01 register, 02 release) || ref_index u64 BE (0 for register) || sig[64]; 109 bytes",
+  "signed_message": "\"factorcheck/leaf/v1\" || tag || epoch_be || type || ref_index_be",
+  "message_prefix_hex": "666163746f72636865636b2f6c6561662f7631",
+  "leaf_hash": "SHA-256(0x00 || leaf) (RFC 9162)",
+  "ed25519_seeds_hex": {
+    "A": "0101010101010101010101010101010101010101010101010101010101010101",
+    "B": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+  },
+  "ed25519_public_keys_hex": {
+    "A": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+    "B": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8"
+  },
+  "leaves": [
+    {
+      "name": "register_a",
+      "signer": "A",
+      "tag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "epoch": 1,
+      "type": 1,
+      "ref_index": 0,
+      "message": "666163746f72636865636b2f6c6561662f7631aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00000001010000000000000000",
+      "signature": "71f335e6aeec41d4a3aaa329dd3bcdbada3d4ef506f56eed122fdc7f32fdb5f9dbf3f194a08e553fa254266e3f03c27655771742cca658244318f68f46ce0f04",
+      "leaf": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0000000101000000000000000071f335e6aeec41d4a3aaa329dd3bcdbada3d4ef506f56eed122fdc7f32fdb5f9dbf3f194a08e553fa254266e3f03c27655771742cca658244318f68f46ce0f04",
+      "leaf_hash": "32b34f8d661a004bb3cd14920f9acab106d50b22dbba18e6b4f439492e418abd"
+    },
+    {
+      "name": "release_a",
+      "signer": "A",
+      "tag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "epoch": 1,
+      "type": 2,
+      "ref_index": 0,
+      "message": "666163746f72636865636b2f6c6561662f7631aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00000001020000000000000000",
+      "signature": "548b05395c77435de179b612d988c64dba81601d6ac98b1f1443dfc455f293d400c487ef4388d63080041e09b68e98b9662ba74f4537541768fbb34f05c25a00",
+      "leaf": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00000001020000000000000000548b05395c77435de179b612d988c64dba81601d6ac98b1f1443dfc455f293d400c487ef4388d63080041e09b68e98b9662ba74f4537541768fbb34f05c25a00",
+      "leaf_hash": "58b89d7ad4752509c5b809ca53dbf7304c71eb876fb9beb5d3de6b3784a4d8e2"
+    },
+    {
+      "name": "register_b_epoch_max",
+      "signer": "B",
+      "tag": "6465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80818283",
+      "epoch": 4294967295,
+      "type": 1,
+      "ref_index": 0,
+      "message": "666163746f72636865636b2f6c6561662f76316465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80818283ffffffff010000000000000000",
+      "signature": "d98bc0343fc48b22f2b537ab2cbaca1fec4fa2b0945fafbdaa632b8543f57bb73fe46e438edf8e5a30e09aa50b7d54763bffcd52d210622cbfc9845a9a388f0d",
+      "leaf": "6465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80818283ffffffff010000000000000000d98bc0343fc48b22f2b537ab2cbaca1fec4fa2b0945fafbdaa632b8543f57bb73fe46e438edf8e5a30e09aa50b7d54763bffcd52d210622cbfc9845a9a388f0d",
+      "leaf_hash": "f3b59c88e3a88415f228c409d3b8cd553d66100be8e41215485d8a9f01f45c5f"
+    },
+    {
+      "name": "release_b_big_ref",
+      "signer": "B",
+      "tag": "6465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80818283",
+      "epoch": 7,
+      "type": 2,
+      "ref_index": 72623859790382856,
+      "message": "666163746f72636865636b2f6c6561662f76316465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f8081828300000007020102030405060708",
+      "signature": "d70b6c20ed306bf6f80d37fed19ba5e6c00a2171e38ac5548809f2fbdacc15581b82e57652458d7a03907cf4041a3b54620a61ead81143d6e905fcee989a8103",
+      "leaf": "6465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f8081828300000007020102030405060708d70b6c20ed306bf6f80d37fed19ba5e6c00a2171e38ac5548809f2fbdacc15581b82e57652458d7a03907cf4041a3b54620a61ead81143d6e905fcee989a8103",
+      "leaf_hash": "c34680f1a0f7edca02a4b501f9adad107036ac247aff73bc1f10f7a2d66d561e"
+    },
+    {
+      "name": "register_zero_epoch",
+      "signer": "A",
+      "tag": "0000000000000000000000000000000000000000000000000000000000000000",
+      "epoch": 0,
+      "type": 1,
+      "ref_index": 0,
+      "message": "666163746f72636865636b2f6c6561662f7631000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000",
+      "signature": "b4af01a5e937c48c489d6de9a37816c2be7969ccb2af15e0e411612d2f5e3f3bbb0948cd7120d4c22d24206f3d2aa65100c28f4d477cb215ad855a4b16b2d00f",
+      "leaf": "000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000b4af01a5e937c48c489d6de9a37816c2be7969ccb2af15e0e411612d2f5e3f3bbb0948cd7120d4c22d24206f3d2aa65100c28f4d477cb215ad855a4b16b2d00f",
+      "leaf_hash": "bd94c6d87216f45ac98c54603273fbd75d732c9e3f38e8de7a5fdca3b3a3f567"
+    },
+    {
+      "name": "release_ref_max",
+      "signer": "A",
+      "tag": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "epoch": 16909060,
+      "type": 2,
+      "ref_index": 18446744073709551615,
+      "message": "666163746f72636865636b2f6c6561662f7631ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0102030402ffffffffffffffff",
+      "signature": "0c7c031df3dcf740bad149eaf85f071e37baa61f28987b2e86922b48fefa38e9f608a83c08c9291a7d137d4fbfb5005bdbea3ff67086b5613774b556cfcce201",
+      "leaf": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0102030402ffffffffffffffff0c7c031df3dcf740bad149eaf85f071e37baa61f28987b2e86922b48fefa38e9f608a83c08c9291a7d137d4fbfb5005bdbea3ff67086b5613774b556cfcce201",
+      "leaf_hash": "137324acbffff157110819c44440021a916dbc5ddd36fb36613e9dfe55e88f45"
+    }
+  ]
+}

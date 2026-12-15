@@ -1,0 +1,24 @@
+# Spec IDs whose tests are deferred (D-16, D-19, D-32). Schema: id, reason, target_stage.
+# `make ci` fails on any #[ignore] test whose leading ID is not listed here.
+deferred:
+  - id: FR-ENC-01
+    reason: "Reproducible enclave image PCRs need real Nitro hardware (D-19)"
+    target_stage: 7
+  - id: FR-ENC-02
+    reason: "vsock-only I/O on real Nitro hardware; the no-other-I/O dependency rule is enforced by archtest now (D-19)"
+    target_stage: 7
+  - id: FR-ENC-03
+    reason: "Boot-time key generation inside a real enclave (D-19)"
+    target_stage: 7
+  - id: NFR-10
+    reason: "Reproducible enclave image build (pinned toolchain, nitro-cli) needs the real Nitro toolchain (D-19, plan coverage table)"
+    target_stage: 7
+  - id: FR-ZK-06
+    reason: "Interactive zkTLS mode deferred; feature interactive-zktls (D-16)"
+    target_stage: 6
+  - id: FR-REC-02
+    reason: "Real-attestation part deferred; verification logic is tested on fake Nitro documents in L3d (D-19)"
+    target_stage: 7
+  - id: S06
+    reason: "Golden scenario 6 with real attestation; runs with simulated attestation until M9b (D-19)"
+    target_stage: 7

@@ -56,15 +56,47 @@ impl ProgramTerms {
     /// Validates: non-empty duplicate-free eligible set, window at least 1 business day (D-11).
     /// `eligible_statuses` is stored sorted by declaration order (deterministic, NFR-02).
     pub fn new(
-        _eligible_statuses: Vec<InvoiceStatus>,
-        _min_grade: EvidenceGrade,
-        _advance_rate: BasisPoints,
-        _concentration_limit: BasisPoints,
-        _remittance_window_business_days: u32,
-        _freshness: FreshnessLimit,
-        _roll_forward_tolerance: Money,
+        eligible_statuses: Vec<InvoiceStatus>,
+        min_grade: EvidenceGrade,
+        advance_rate: BasisPoints,
+        concentration_limit: BasisPoints,
+        remittance_window_business_days: u32,
+        freshness: FreshnessLimit,
+        roll_forward_tolerance: Money,
     ) -> Result<ProgramTerms, DomainError> {
-        todo!("L2a: SRS 1.3 Program terms (D-06, D-11)")
+        if eligible_statuses.is_empty() || remittance_window_business_days == 0 {
+            return Err(DomainError::InvalidValue);
+        }
+        const ORDER: [InvoiceStatus; 8] = [
+            InvoiceStatus::Unknown,
+            InvoiceStatus::Received,
+            InvoiceStatus::Approved,
+            InvoiceStatus::Scheduled,
+            InvoiceStatus::PartiallyPaid,
+            InvoiceStatus::Paid,
+            InvoiceStatus::Rejected,
+            InvoiceStatus::Credited,
+        ];
+        let mut sorted = Vec::with_capacity(eligible_statuses.len());
+        for status in ORDER {
+            let n = eligible_statuses.iter().filter(|s| **s == status).count();
+            if n > 1 {
+                return Err(DomainError::InvalidValue);
+            }
+            if n == 1 {
+                sorted.push(status);
+            }
+        }
+        let eligible_statuses = sorted;
+        Ok(ProgramTerms {
+            eligible_statuses,
+            min_grade,
+            advance_rate,
+            concentration_limit,
+            remittance_window_business_days,
+            freshness,
+            roll_forward_tolerance,
+        })
     }
 
     /// Statuses in which an invoice may be funded (I2).

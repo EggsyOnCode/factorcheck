@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE cXML SYSTEM "http://xml.cxml.org/schemas/cXML/1.2.067/InvoiceDetail.dtd">
+<cXML payloadID="20260305100000.1001@network.example.test" timestamp="2026-03-05T10:00:00-05:00" version="1.2.067">
+  <Header>
+    <From>
+      <Credential domain="NetworkID"><Identity>SUPPLIER-0001</Identity></Credential>
+    </From>
+    <To>
+      <Credential domain="DUNS"><Identity>123456789</Identity></Credential>
+    </To>
+    <Sender>
+      <Credential domain="NetworkID"><Identity>NETWORK-HUB</Identity></Credential>
+      <UserAgent>Synthetic cXML hub</UserAgent>
+    </Sender>
+  </Header>
+  <Request deploymentMode="test">
+    <InvoiceDetailRequest>
+      <InvoiceDetailRequestHeader invoiceID="INV-1001" purpose="standard" operation="new" invoiceDate="2026-03-05T10:00:00-05:00" invoiceOrigin="supplier">
+        <InvoiceDetailHeaderIndicator/>
+        <InvoiceDetailLineIndicator/>
+      </InvoiceDetailRequestHeader>
+      <InvoiceDetailOrder>
+        <InvoiceDetailOrderInfo>
+          <OrderReference orderID="PO-7788"/>
+        </InvoiceDetailOrderInfo>
+        <InvoiceDetailItem invoiceLineNumber="1" quantity="5">
+          <UnitOfMeasure>EA</UnitOfMeasure>
+          <UnitPrice><Money currency="USD">250.10</Money></UnitPrice>
+          <InvoiceDetailItemReference lineNumber="1">
+            <Description xml:lang="en">Widget</Description>
+          </InvoiceDetailItemReference>
+          <SubtotalAmount><Money currency="USD">1250.50</Money></SubtotalAmount>
+        </InvoiceDetailItem>
+      </InvoiceDetailOrder>
+      <InvoiceDetailSummary>
+        <SubtotalAmount><Money currency="USD">1250.50</Money></SubtotalAmount>
+        <Tax><Money currency="USD">0.00</Money><Description xml:lang="en">none</Description></Tax>
+        <GrossAmount><Money currency="USD">1250.50</Money></GrossAmount>
+        <NetAmount><Money currency="USD">1250.50</Money></NetAmount>
+        <DueAmount><Money currency="USD">1250.50</Money></DueAmount>
+      </InvoiceDetailSummary>
+    </InvoiceDetailRequest>
+  </Request>
+</cXML>

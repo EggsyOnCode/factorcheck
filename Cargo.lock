@@ -347,6 +347,12 @@ version = "0.0.0"
 [[package]]
 name = "factorcheck-src-cxml"
 version = "0.0.0"
+dependencies = [
+ "factorcheck-domain",
+ "factorcheck-ports",
+ "proptest",
+ "sha2",
+]
 
 [[package]]
 name = "factorcheck-src-factorbook"
@@ -359,6 +365,12 @@ version = "0.0.0"
 [[package]]
 name = "factorcheck-src-ubl"
 version = "0.0.0"
+dependencies = [
+ "factorcheck-domain",
+ "factorcheck-ports",
+ "proptest",
+ "sha2",
+]
 
 [[package]]
 name = "factorcheck-taglog"

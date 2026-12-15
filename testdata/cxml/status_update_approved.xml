@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE cXML SYSTEM "http://xml.cxml.org/schemas/cXML/1.2.067/Fulfill.dtd">
+<cXML payloadID="20260310090000.2002@network.example.test" timestamp="2026-03-10T09:00:00-05:00" version="1.2.067">
+  <Header>
+    <From><Credential domain="DUNS"><Identity>123456789</Identity></Credential></From>
+    <To><Credential domain="NetworkID"><Identity>SUPPLIER-0001</Identity></Credential></To>
+    <Sender><Credential domain="NetworkID"><Identity>NETWORK-HUB</Identity></Credential></Sender>
+  </Header>
+  <Request deploymentMode="test">
+    <StatusUpdateRequest>
+      <DocumentReference payloadID="20260305100000.1001@network.example.test"/>
+      <Status code="200" text="OK"/>
+      <InvoiceStatus type="approved">
+        <InvoiceIDInfo invoiceID="INV-1001" invoiceDate="2026-03-05T10:00:00-05:00"/>
+        <Comments xml:lang="en">synthetic</Comments>
+      </InvoiceStatus>
+    </StatusUpdateRequest>
+  </Request>
+</cXML>

@@ -280,3 +280,173 @@ fn nfr_15_whole_crate_coverage_gate_says_so_and_passes_when_domain_and_app_hold_
         "llvm-cov must not run on code-free crates: {log:?}"
     );
 }
+
+// ---- D-39: coverage scope mechanism wired into `make ci` --------------------------------------------------
+//
+// docs/coverage-scope.yaml: `mode: lanes | whole_crate`, `files: [{path, lane}]`. `make ci` reads it through
+// scripts/coverage-scope.sh (CLI in nfr_15_coverage_scope.rs). Observable contract in the sandbox:
+//   * lanes, no files: prints "coverage scope: no implemented files yet (D-39)"; no llvm-cov call; ci continues
+//   * lanes, files: `cargo llvm-cov -p factorcheck-domain -p factorcheck-app [-p <crate of each listed file>]
+//     ... --json --output-path <P>` (no --fail-under-lines), then scripts/coverage-scope.sh check on that JSON;
+//     a failing check stops `make ci` before the next step
+//   * whole_crate: the old `--fail-under-lines 90` command (tests above)
+// "ci continued" is detected by the forge step's message, which the next recipe line prints in the sandbox.
+
+const CONTINUED: &str = "forge test: contracts/test has no Solidity tests yet";
+
+fn lanes(files: &[&str]) -> String {
+    if files.is_empty() {
+        return "mode: lanes\nfiles: []\n".to_string();
+    }
+    let mut s = String::from("mode: lanes\nfiles:\n");
+    for f in files {
+        s.push_str(&format!("  - path: {f}\n    lane: L1a\n"));
+    }
+    s
+}
+
+fn sandbox_with_files(
+    tag: &str,
+    scope: &str,
+    report: &[(&str, u32, u32)],
+    existing: &[&str],
+) -> Sandbox {
+    let sb = Sandbox::new(tag, "pub const X: u32 = 1;\n", scope, Some("@placeholder@"));
+    for f in existing {
+        let p = sb.dir.join(f);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, "pub const Y: u32 = 1;\n").unwrap();
+    }
+    fs::write(
+        sb.dir.join("llvm.json"),
+        llvm_json(sb.dir.to_str().unwrap(), report),
+    )
+    .unwrap();
+    sb
+}
+
+#[test]
+fn nfr_15_make_ci_reads_the_coverage_scope_file_through_the_scope_script() {
+    let out = dry("ci");
+    assert!(out.contains("scripts/coverage-scope.sh"), "{out}");
+    assert!(out.contains("docs/coverage-scope.yaml"), "{out}");
+}
+
+#[test]
+fn nfr_15_committed_coverage_scope_file_is_valid_and_lists_existing_files() {
+    let root = workspace_root();
+    let (ok, out) = run(
+        "bash",
+        &[
+            "scripts/coverage-scope.sh",
+            "mode",
+            "--scope",
+            "docs/coverage-scope.yaml",
+        ],
+    );
+    assert!(ok, "{out}");
+    assert!(matches!(out.trim(), "lanes" | "whole_crate"), "{out}");
+    let text = fs::read_to_string(root.join("docs/coverage-scope.yaml")).unwrap();
+    for l in text.lines() {
+        if let Some(p) = l.trim().strip_prefix("- path:") {
+            assert!(root.join(p.trim()).exists(), "listed file missing: {p}");
+        }
+    }
+}
+
+#[test]
+fn nfr_15_lanes_mode_with_no_files_says_so_skips_llvm_cov_and_continues() {
+    let sb = Sandbox::new("lanes-empty", "pub const X: u32 = 1;\n", &lanes(&[]), None);
+    let (_ok, out, log) = sb.make_ci();
+    assert!(
+        out.contains("coverage scope: no implemented files yet (D-39)"),
+        "{out}"
+    );
+    assert!(!log.contains("llvm-cov"), "{log:?}");
+    assert!(out.contains(CONTINUED), "ci must continue:\n{out}");
+}
+
+#[test]
+fn nfr_15_lanes_mode_with_files_measures_exactly_those_files_and_passes_at_or_above_90() {
+    let f = "crates/domain/src/money.rs";
+    let sb = sandbox_with_files("lanes-pass", &lanes(&[f]), &[(f, 95, 100)], &[f]);
+    let (_ok, out, log) = sb.make_ci();
+    let l = log
+        .lines()
+        .find(|l| l.contains("llvm-cov"))
+        .unwrap_or_else(|| panic!("llvm-cov not run: {log:?}\n{out}"));
+    assert!(l.contains("--json") && l.contains("--output-path"), "{l}");
+    assert!(
+        l.contains("-p factorcheck-domain") && l.contains("-p factorcheck-app"),
+        "{l}"
+    );
+    assert!(
+        !l.contains("--fail-under-lines"),
+        "lanes mode computes the figure itself: {l}"
+    );
+    assert!(
+        out.contains("crates/domain/src/money.rs") && out.contains("95.0%"),
+        "{out}"
+    );
+    assert!(
+        out.contains(CONTINUED),
+        "passing scope must let ci continue:\n{out}"
+    );
+}
+
+#[test]
+fn nfr_15_lanes_mode_measures_the_crate_that_owns_a_listed_file() {
+    let f = "crates/adapters/clock/src/lib.rs";
+    let sb = sandbox_with_files("lanes-owner", &lanes(&[f]), &[(f, 10, 10)], &[f]);
+    let (_ok, out, log) = sb.make_ci();
+    let l = log
+        .lines()
+        .find(|l| l.contains("llvm-cov"))
+        .unwrap_or_else(|| panic!("{log:?}\n{out}"));
+    assert!(l.contains("-p factorcheck-clock"), "{l}");
+    assert!(
+        l.contains("-p factorcheck-domain") && l.contains("-p factorcheck-app"),
+        "{l}"
+    );
+}
+
+#[test]
+fn nfr_15_lanes_mode_fails_ci_when_a_listed_file_is_under_90() {
+    let f = "crates/domain/src/money.rs";
+    let sb = sandbox_with_files("lanes-fail", &lanes(&[f]), &[(f, 89, 100)], &[f]);
+    let (ok, out, log) = sb.make_ci();
+    assert!(log.contains("llvm-cov"), "{log:?}");
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("89.0%"),
+        "per-file figure must be printed:\n{out}"
+    );
+    assert!(
+        !out.contains(CONTINUED),
+        "ci must stop at the coverage step:\n{out}"
+    );
+}
+
+#[test]
+fn nfr_15_lanes_mode_fails_ci_when_a_listed_path_does_not_exist() {
+    let f = "crates/domain/src/ghost.rs";
+    let sb = sandbox_with_files("lanes-ghost", &lanes(&[f]), &[(f, 10, 10)], &[]);
+    let (ok, out, _log) = sb.make_ci();
+    assert!(!ok, "{out}");
+    assert!(out.contains("ghost.rs"), "{out}");
+    assert!(!out.contains(CONTINUED), "{out}");
+}
+
+#[test]
+fn nfr_15_unknown_scope_mode_or_key_fails_ci_before_anything_is_measured() {
+    for (tag, scope) in [
+        ("badmode", "mode: sometimes\nfiles: []\n"),
+        ("badkey", "mode: lanes\nfiles: []\nthreshold: 10\n"),
+    ] {
+        let sb = Sandbox::new(tag, "pub const X: u32 = 1;\n", scope, None);
+        let (ok, out, log) = sb.make_ci();
+        assert!(!ok, "{tag}:\n{out}");
+        assert!(!log.contains("llvm-cov"), "{tag}: {log:?}");
+        assert!(!out.contains(CONTINUED), "{tag}:\n{out}");
+    }
+}

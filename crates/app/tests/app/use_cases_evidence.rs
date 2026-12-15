@@ -290,3 +290,97 @@ fn fr_src_01_evidence_staleness_is_lazy_at_read_and_persisted_by_the_tick() {
         "the scheduler tick persists the lazy state (D-03)"
     );
 }
+
+/// Two records (invoice fact, status fact) that share ONE proof, as the zkTLS portal adapter returns them
+/// (FR-ZK-05, FR-SRC-06). `status_first` swaps the order of the two records.
+fn shared_proof_records(w: &World, status_first: bool) -> Vec<factorcheck_ports::SourceRecord> {
+    let mut records = w.records(5, InvoiceStatus::Approved, None, w.clock.millis() - HOUR_MS);
+    records[1].raw = records[0].raw.clone();
+    records[1].evidence = records[0].evidence.clone();
+    if status_first {
+        records.reverse();
+    }
+    records
+}
+
+fn ingest_shared(w: &World, key: &str, status_first: bool) -> Result<Vec<EvidenceId>, AppError> {
+    w.app.ingest(IngestSourceRecords {
+        idempotency_key: key.to_string(),
+        actor: w.supplier.id,
+        program_id: w.program,
+        records: shared_proof_records(w, status_first),
+    })
+}
+
+fn invoice_five(w: &World) -> factorcheck_domain::receivables::Invoice {
+    w.store
+        .run(|tx| Ok(tx.invoices().load(&w.program, &invoice_key(5))?))
+        .expect("tx")
+        .expect("invoice exists")
+}
+
+fn assert_all_facts_applied(w: &World) {
+    let snap = invoice_five(w).snapshot();
+    assert_eq!(
+        snap.status,
+        InvoiceStatus::Approved,
+        "the Status fact of the shared proof must be applied (FR-INV-01)"
+    );
+    assert_eq!(snap.approved, Some(usd(APPROVED_MINOR)));
+}
+
+#[test]
+fn fr_inv_01_two_records_sharing_one_proof_apply_both_facts_invoice_first() {
+    let w = World::new();
+    ingest_shared(&w, "shared-1", false).expect("ingest");
+    assert_all_facts_applied(&w);
+}
+
+#[test]
+fn fr_inv_01_two_records_sharing_one_proof_apply_both_facts_status_first() {
+    let w = World::new();
+    ingest_shared(&w, "shared-1", true).expect("ingest");
+    assert_all_facts_applied(&w);
+}
+
+#[test]
+fn fr_zk_05_records_sharing_one_proof_store_the_evidence_once_and_return_one_id_per_record() {
+    let w = World::new();
+    let ids = ingest_shared(&w, "shared-1", false).expect("ingest");
+    assert_eq!(ids.len(), 2, "one entry per record as before");
+    assert_eq!(ids[0], ids[1], "one proof, one evidence id");
+    assert_eq!(w.proofs.len(), 1, "the proof is stored once");
+    let view = w.app.evidence(ids[0], w.supplier.id).expect("view");
+    assert_eq!(view.state, EvidenceState::Pending);
+}
+
+#[test]
+fn fr_src_06_a_shared_proof_batch_replayed_under_the_same_key_has_no_further_effect() {
+    let w = World::new();
+    let first = ingest_shared(&w, "shared-1", false).expect("first");
+    let events = w.events().len();
+    let version = invoice_five(&w).version();
+    let second = ingest_shared(&w, "shared-1", false).expect("replay");
+    assert_eq!(first, second);
+    assert_eq!(w.events().len(), events);
+    assert_eq!(invoice_five(&w).version(), version);
+    assert_eq!(w.proofs.len(), 1);
+    assert_all_facts_applied(&w);
+}
+
+#[test]
+fn fr_zk_05_reingesting_a_stored_proof_in_a_later_command_has_no_effect() {
+    let w = World::new();
+    let first = ingest_shared(&w, "shared-1", false).expect("first");
+    let events = w.events().len();
+    let version = invoice_five(&w).version();
+    let second = ingest_shared(&w, "shared-2", false).expect("later command");
+    assert_eq!(first, second);
+    assert_eq!(
+        w.events().len(),
+        events,
+        "evidence stored by an earlier command is skipped entirely"
+    );
+    assert_eq!(invoice_five(&w).version(), version);
+    assert_eq!(w.proofs.len(), 1);
+}

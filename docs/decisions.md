@@ -728,7 +728,12 @@ Context: the pinned TLSNotary tree (D-15, D-s3-l3b-1) is git-sourced, carries tw
 Decision: `deny.toml` gains, each marked `# D-53` and scoped to that tree: (a) advisory ignores for RUSTSEC-2025-0134 (rustls-pemfile 1.0.4, via tlsn-tls-core) and RUSTSEC-2025-0141 (bincode 1.3.3, via mpz and the tlsn wire format), both informational unmaintained notices reached only through the pinned tlsn tree; (b) `[[licenses.clarify]]` entries with expression `MIT OR Apache-2.0` for the git-sourced mpz-* crates, matrix-transpose, tlsn-attestation, tlsn-deap and futures-plex, citing the upstream statement that all crates of those repositories are licensed under either Apache-2.0 or MIT (the tlsn and mpz2 repositories hold no LICENSE file at the pinned revisions, so `license-files` is empty; tlsn-utils holds LICENSE-MIT and LICENSE-APACHE); (c) `[sources] allow-git` for exactly https://github.com/tlsnotary/tlsn, https://github.com/tlsnotary/mpz2, https://github.com/tlsnotary/tlsn-utils and https://github.com/tlsnotary/rs-merkle.git.
 Consequences: NFR-04, NFR-15, `deny.toml`. Any other advisory or licence problem in that tree is a new decision (see D-s3-l3b-8).
 
-### D-s3-l3b-8: licence CDLA-Permissive-2.0 of webpki-roots and webpki-root-certs  (PROPOSED, needs the user)
+### D-s3-l3b-8: licence CDLA-Permissive-2.0 of webpki-roots and webpki-root-certs  (RESOLVED by D-54)
 Context: `cargo deny check` with D-53 applied passes advisories, bans and sources, and fails licences on exactly two crates, `webpki-roots 1.0.12` and `webpki-root-certs 1.0.12` (licence CDLA-Permissive-2.0, the Mozilla root-store data). Both are mandatory in the tlsn tree: `tlsn` depends on `webpki-roots` unconditionally and `tlsn-attestation` enables `tlsn-core/mozilla-certs` (`webpki-root-certs`); no feature of ours removes them.
 Decision: not taken. CDLA-Permissive-2.0 is not on the D-23 allow list and D-53 does not cover it. The lane halted here for the user to either add `CDLA-Permissive-2.0` to the allow list (scoped option: a `[[licenses.exceptions]]` entry for those two crates only) or choose another route.
 Consequences: lane L3b cannot pass `cargo deny` until decided.
+
+### D-54: CDLA-Permissive-2.0 exceptions for webpki-roots and webpki-root-certs  (CONFIRMED, user, 2026-12-15)
+Context: D-s3-l3b-8. Both crates are mandatory in the pinned tlsn tree and carry the Mozilla root-store data under CDLA-Permissive-2.0.
+Decision: `deny.toml` allows CDLA-Permissive-2.0 through `[[licenses.exceptions]]` for `webpki-roots` and `webpki-root-certs` only, each marked `# D-54`. It is not added to the global allow list.
+Consequences: NFR-04, NFR-15, `deny.toml`. Any other crate under that licence needs a new decision.

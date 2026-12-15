@@ -33,6 +33,16 @@ allow = [
 # Workspace crates are `publish = false` and carry no licence field.
 private = { ignore = true }
 
+# D-54
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
+# D-54
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
+
 # D-53: the TLSNotary git crates below carry no `license` field in their manifests. Upstream states "All crates in
 # this repository are licensed under either of Apache-2.0 or MIT" (README of tlsnotary/tlsn and tlsnotary/mpz2;
 # tlsnotary/tlsn-utils ships LICENSE-MIT and LICENSE-APACHE). The mpz2 and tlsn repositories hold no LICENSE file at

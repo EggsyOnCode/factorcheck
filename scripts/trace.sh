@@ -2,18 +2,19 @@
 # Traceability gate (NFR-01, D-19, D-32): every spec ID in the SRS has a test whose name starts with it, or is
 # listed in the deferred file with a reason and target stage.
 #
-#   scripts/trace.sh --srs FILE --tests FILE --deferred FILE [--ignored FILE] [--report-only]
+#   scripts/trace.sh --srs FILE --tests FILE --deferred FILE [--ignored FILE] [--sol-tests FILE] [--report-only]
 #
 # See crates/archtest/tests/nfr_01_trace_script.rs for the exact input and output format.
 set -euo pipefail
 
-srs="" tests="" deferred="" ignored="" report_only=0
+srs="" tests="" deferred="" ignored="" sol="" report_only=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --srs) srs="${2:?--srs needs a file}"; shift 2 ;;
     --tests) tests="${2:?--tests needs a file}"; shift 2 ;;
     --deferred) deferred="${2:?--deferred needs a file}"; shift 2 ;;
     --ignored) ignored="${2:?--ignored needs a file}"; shift 2 ;;
+    --sol-tests) sol="${2:?--sol-tests needs a file}"; shift 2 ;;
     --report-only) report_only=1; shift ;;
     *) echo "trace.sh: unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -23,6 +24,11 @@ for f in "$srs" "$tests" "$deferred"; do
 done
 if [ -n "$ignored" ] && { [ ! -r "$ignored" ] || [ -d "$ignored" ]; }; then
   echo "trace.sh: --ignored file not found: $ignored" >&2
+  exit 2
+fi
+
+if [ -n "$sol" ] && { [ ! -r "$sol" ] || [ -d "$sol" ]; }; then
+  echo "trace.sh: --sol-tests file not found: $sol" >&2
   exit 2
 fi
 
@@ -44,6 +50,14 @@ awk '
 # Test names: last `::` segment, without the trailing ": test".
 norm() { sed -e 's/[[:space:]]*$//' -e 's/: test$//' -e 's/.*:://' -e '/^$/d' "$1" | sort -u; }
 norm "$tests" > "$work/tests"
+# Solidity names (FR-ANC-*, D-50): one per line, optionally indented, with `()`, or qualified as `C.name`, `C:name`
+# or `path:C:name` (also `forge test --list` output). Only test_, testFuzz_ and testFail_ names count; the prefix is
+# stripped before matching, the name is reported as written.
+if [ -n "$sol" ]; then
+  sed -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//' -e 's/(.*$//' -e 's/.*[:.]//' "$sol" |
+    grep -E '^(test_|testFuzz_|testFail_)' | sort -u > "$work/sol" || true
+fi
+: >> "$work/sol"
 if [ -n "$ignored" ]; then norm "$ignored" > "$work/ignored"; else : > "$work/ignored"; fi
 
 # Deferred entries: id<TAB>reason-present<TAB>stage-present
@@ -65,6 +79,9 @@ out="$work/out"; : > "$out"
 while IFS= read -r id; do
   p="$(prefix "$id")"
   first="$(awk -v p="$p" 'index($0, p) == 1 { print; exit }' "$work/tests")"
+  if [ -z "$first" ]; then
+    first="$(awk -v p="$p" '{ n = $0; sub(/^(testFuzz_|testFail_|test_)/, "", n); if (index(n, p) == 1) { print; exit } }' "$work/sol")"
+  fi
   if [ -n "$first" ]; then
     echo "COVERED $id $first" >> "$out"; covered=$((covered + 1)); continue
   fi

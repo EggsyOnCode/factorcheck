@@ -7,3 +7,9 @@ out = "out"
 libs = ["lib"]
 solc = "0.8.28"
 auto_detect_solc = false
+remappings = ["forge-std/=lib/forge-std/src/"]
+
+# Deterministic fuzzing (NFR-02, FR-ANC-03).
+[fuzz]
+runs = 256
+seed = "0x1"

@@ -4,3 +4,15 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+
+[dependencies]
+factorcheck-app = { path = "../../app" }
+factorcheck-ports = { path = "../../ports" }
+
+[dev-dependencies]
+factorcheck-domain = { path = "../../domain" }
+factorcheck-testkit = { path = "../../testkit" }
+factorcheck-enclave-host = { path = "../enclave-host" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+proptest = "1"

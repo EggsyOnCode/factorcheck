@@ -518,6 +518,10 @@ dependencies = [
 [[package]]
 name = "factorcheck"
 version = "0.0.0"
+dependencies = [
+ "factorcheck-domain",
+ "serde_json",
+]
 
 [[package]]
 name = "factorcheck-alertsink"
@@ -556,6 +560,16 @@ dependencies = [
 [[package]]
 name = "factorcheck-cli"
 version = "0.0.0"
+dependencies = [
+ "factorcheck-app",
+ "factorcheck-domain",
+ "factorcheck-enclave-host",
+ "factorcheck-ports",
+ "factorcheck-testkit",
+ "proptest",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "factorcheck-clock"

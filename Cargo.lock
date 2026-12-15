@@ -356,6 +356,10 @@ version = "0.0.0"
 [[package]]
 name = "factorcheck-alertsink"
 version = "0.0.0"
+dependencies = [
+ "factorcheck-domain",
+ "factorcheck-ports",
+]
 
 [[package]]
 name = "factorcheck-anchor-evm"
@@ -409,6 +413,19 @@ dependencies = [
 [[package]]
 name = "factorcheck-enclave"
 version = "0.0.0"
+dependencies = [
+ "curve25519-dalek",
+ "ed25519-dalek",
+ "factorcheck-domain",
+ "factorcheck-voprf-threshold",
+ "proptest",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "voprf",
+]
 
 [[package]]
 name = "factorcheck-enclave-host"
@@ -484,6 +501,23 @@ dependencies = [
  "factorcheck-domain",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "factorcheck-simenclave"
+version = "0.0.0"
+dependencies = [
+ "curve25519-dalek",
+ "ed25519-dalek",
+ "factorcheck-domain",
+ "factorcheck-enclave",
+ "factorcheck-ports",
+ "factorcheck-voprf-threshold",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "sha2",
+ "voprf",
 ]
 
 [[package]]

@@ -27,6 +27,7 @@ members = [
   "crates/adapters/normalization-yaml",
   "crates/adapters/anchor-evm",
   "crates/adapters/enclave-host",
+  "crates/adapters/simenclave",
   "services/operator",
   "services/notary",
   "services/mock-portal",

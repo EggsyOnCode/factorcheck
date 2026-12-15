@@ -178,8 +178,6 @@ files:
     lane: s4-l4node
   - path: crates/node/src/infra.rs
     lane: s4-l4node
-  - path: crates/node/src/lib.rs
-    lane: s4-l4node
   - path: crates/node/src/net.rs
     lane: s4-l4node
   - path: crates/node/src/node.rs

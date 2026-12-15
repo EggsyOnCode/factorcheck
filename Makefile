@@ -10,9 +10,11 @@ TRACE_DIR := target/trace
 # NFR-15: fmt, clippy -D warnings, cargo deny, tests (nothing skipped), coverage gate on domain and app only,
 # forge test, archtest, trace report. An #[ignore] test that is not in docs/trace-deferred.yaml fails `make trace`.
 #
-# Coverage (D-23): `cargo llvm-cov` exits 1 with "no coverage data found" when a crate has no executable code.
-# While crates/domain and crates/app contain nothing but comments and blank lines the gate says so and passes
-# explicitly; the moment either holds a line of code the 90 percent threshold applies and any failure fails CI.
+# Coverage (D-23, D-39): docs/coverage-scope.yaml picks the scope through scripts/coverage-scope.sh. `lanes` measures
+# the listed files only (aggregate 90 percent; an empty list says so and skips llvm-cov); `whole_crate` measures
+# domain and app. `cargo llvm-cov` exits 1 with "no coverage data found" on code-free crates, so whole_crate says
+# so explicitly while both hold only comments and blank lines, and applies 90 percent from the first line of code.
+# An unknown mode or key fails before anything is measured.
 #
 # forge test (D-15): forge exits 1 when the project has no tests. While contracts/test holds no *.t.sol the gate
 # says so and passes explicitly; once a test exists forge test runs unconditionally.
@@ -21,7 +23,12 @@ ci:
 	cargo clippy --workspace --all-targets -- -D warnings
 	cargo deny check
 	cargo test --workspace
-	@rc=0; grep -rqvE --include='*.rs' '^[[:space:]]*(//.*)?$$' crates/domain/src crates/app/src || rc=$$?; if [ $$rc -eq 0 ]; then cargo llvm-cov -p factorcheck-domain -p factorcheck-app --fail-under-lines 90; elif [ $$rc -eq 1 ]; then echo "coverage gate: crates/domain and crates/app contain no code yet; nothing to measure, 90 percent threshold applies from the first line of code"; else echo "coverage gate: cannot scan crates/domain/src and crates/app/src (grep exit $$rc)" >&2; exit $$rc; fi
+	@mode="$$(bash scripts/coverage-scope.sh mode --scope docs/coverage-scope.yaml)" || exit $$?; \
+	case "$$mode" in \
+	whole_crate) rc=0; grep -rqvE --include='*.rs' '^[[:space:]]*(//.*)?$$' crates/domain/src crates/app/src || rc=$$?; if [ $$rc -eq 0 ]; then cargo llvm-cov -p factorcheck-domain -p factorcheck-app --fail-under-lines 90; elif [ $$rc -eq 1 ]; then echo "coverage gate: crates/domain and crates/app contain no code yet; nothing to measure, 90 percent threshold applies from the first line of code"; else echo "coverage gate: cannot scan crates/domain/src and crates/app/src (grep exit $$rc)" >&2; exit $$rc; fi ;; \
+	lanes) if grep -qE '^[[:space:]]*-[[:space:]]+path:' docs/coverage-scope.yaml; then pkgs="$$(bash scripts/coverage-scope.sh packages --scope docs/coverage-scope.yaml)" || exit $$?; mkdir -p target/coverage; cargo llvm-cov $$pkgs --json --summary-only --output-path target/coverage/lanes.json; bash scripts/coverage-scope.sh check --scope docs/coverage-scope.yaml --json target/coverage/lanes.json; else bash scripts/coverage-scope.sh check --scope docs/coverage-scope.yaml; fi ;; \
+	*) echo "coverage scope: unexpected mode $$mode" >&2; exit 2 ;; \
+	esac
 	cd contracts && if [ -n "$$(find test -name '*.t.sol')" ]; then forge test; else echo "forge test: contracts/test has no Solidity tests yet (LogAnchor lands in lane L2d); gate is empty by plan"; fi
 	cargo test -p factorcheck-archtest
 	make trace

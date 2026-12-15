@@ -622,3 +622,8 @@ Consequences: NFR-04 (rustls only); `cargo deny check` accepts rustls 0.23.47 wi
 Context: tests in `services/mock-*/tests` need the lane's API to compile, and no frozen stub exists for it.
 Decision: the test author committed signature-only skeletons (`src/lib.rs`, `src/certs.rs`, `src/bin/gen_certs.rs`, bodies `todo!()`) so the red tests fail on `todo!()` panics, not compile errors. The implementer replaces them. `gen-certs --out <dir>` is the certificate generator behind `scripts/certs.sh` (env `GEN_CERTS_BIN` overrides the binary, `CERTS_DIR` the output directory, default `target/certs`).
 Consequences: none beyond the lane.
+
+### D-s3-l3a-5: Shared HTTP core and sample values  (PROVISIONAL)
+Context: four mock services need the same small std HTTP/1.1 server and the lane owns only its service paths.
+Decision: the core lives in `services/mock-portal/src/http.rs` (public module `http`) and the other three mock crates include that file with `#[path]`, so no new crate or dependency edge is added. Binaries are one-line wrappers around `run` functions in the libraries. Sample portal invoice INV-1002 is `paid`, 980.00 USD, PO-78, same due date and remit_to as INV-1001. The 405 and 404 bodies are JSON (`method_not_allowed`, `not_found`); a 405 on a portal invoice route is answered before authentication.
+Consequences: none beyond the lane.

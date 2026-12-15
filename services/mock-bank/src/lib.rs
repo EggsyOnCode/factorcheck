@@ -1,8 +1,11 @@
 //! Mock bank service (lane L3a, FR-SRC-08). Serves the `docs/wire/bank.md` CSV export over HTTP on 127.0.0.1.
-//! Signature skeleton written by the test author so the red tests compile; bodies are `todo!()` until the lane
-//! implementer fills them in. See `tests/support_mock_bank.rs` for the expected behaviour.
 
+#[path = "../../mock-portal/src/http.rs"]
+pub mod http;
+
+use http::{handle, ConnFn, Listener, Request, Response};
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 /// Direction of a bank movement (`in` or `out` in the CSV).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,8 +32,21 @@ pub struct Movement {
 }
 
 /// Renders a statement: banner, header, one line per movement, every line ended by `\n`.
-pub fn render_statement(_movements: &[Movement]) -> String {
-    todo!("L3a: render docs/wire/bank.md CSV")
+pub fn render_statement(movements: &[Movement]) -> String {
+    let mut out = String::from(
+        "# factorcheck-bank schema_version=1\ndate,amount_minor,direction,counterparty_hash,reference\n",
+    );
+    for m in movements {
+        let direction = match m.direction {
+            Direction::In => "in",
+            Direction::Out => "out",
+        };
+        out.push_str(&format!(
+            "{},{},{},{},{}\n",
+            m.date, m.amount_minor, direction, m.counterparty_hash, m.reference
+        ));
+    }
+    out
 }
 
 /// Service configuration.
@@ -44,30 +60,56 @@ pub struct Config {
 
 impl Config {
     /// Serves `testdata/bank/statement_v1.csv` on `port`.
-    pub fn sample(_port: u16) -> Config {
-        todo!("L3a: sample config")
+    pub fn sample(port: u16) -> Config {
+        Config {
+            port,
+            statement_csv: include_str!("../../../testdata/bank/statement_v1.csv").to_string(),
+        }
+    }
+}
+
+fn route(csv: &str, req: &Request) -> Response {
+    match req.path.as_str() {
+        "/health" | "/statement" if req.method != "GET" => Response::method_not_allowed(),
+        "/health" => Response::health(),
+        "/statement" => Response::new(200, "text/csv", csv),
+        _ => Response::not_found(),
     }
 }
 
 /// A running mock bank. Dropping it stops the server.
 #[derive(Debug)]
 pub struct Server {
-    _private: (),
+    listener: Listener,
 }
 
 impl Server {
     /// Binds 127.0.0.1:`config.port` and serves in background threads.
-    pub fn start(_config: Config) -> std::io::Result<Server> {
-        todo!("L3a: start")
+    pub fn start(config: Config) -> std::io::Result<Server> {
+        let csv = Arc::new(config.statement_csv);
+        let conn: ConnFn = Arc::new(move |mut stream| {
+            handle(&mut stream, &|req| route(&csv, req));
+        });
+        Ok(Server {
+            listener: Listener::start(config.port, conn)?,
+        })
     }
 
     /// The bound address.
     pub fn addr(&self) -> SocketAddr {
-        todo!("L3a: addr")
+        self.listener.addr()
     }
 
     /// Stops accepting and joins the server threads.
     pub fn shutdown(self) {
-        todo!("L3a: shutdown")
+        drop(self);
     }
+}
+
+/// Binary entry: `--port <n>`; prints `listening <addr>` and serves the sample statement until killed.
+pub fn run(args: &[String]) -> i32 {
+    http::run_cli(args, |port| {
+        let server = Server::start(Config::sample(port))?;
+        Ok((server.addr(), server))
+    })
 }

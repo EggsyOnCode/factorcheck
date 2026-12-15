@@ -62,3 +62,25 @@ files:
     lane: s2-l2c
   - path: services/operator/src/http.rs
     lane: s2-l2c
+  - path: services/mock-portal/src/lib.rs
+    lane: s3-l3a
+  - path: services/mock-portal/src/certs.rs
+    lane: s3-l3a
+  - path: services/mock-portal/src/http.rs
+    lane: s3-l3a
+  - path: services/mock-portal/src/main.rs
+    lane: s3-l3a
+  - path: services/mock-portal/src/bin/gen_certs.rs
+    lane: s3-l3a
+  - path: services/mock-bank/src/lib.rs
+    lane: s3-l3a
+  - path: services/mock-bank/src/main.rs
+    lane: s3-l3a
+  - path: services/mock-cxml-network/src/lib.rs
+    lane: s3-l3a
+  - path: services/mock-cxml-network/src/main.rs
+    lane: s3-l3a
+  - path: services/mock-ubl-ap/src/lib.rs
+    lane: s3-l3a
+  - path: services/mock-ubl-ap/src/main.rs
+    lane: s3-l3a

@@ -180,12 +180,14 @@ fn nfr_13_disclosure_buckets_must_be_strictly_increasing_non_empty_and_within_10
 fn nfr_13_to_yaml_round_trips_defaults_and_overrides() {
     let d = Config::default();
     assert_eq!(Config::from_yaml_str(&d.to_yaml_string()).unwrap(), d);
-    let mut c = Config::default();
-    c.min_grade = Grade::C;
+    let mut c = Config {
+        min_grade: Grade::C,
+        disclosure_buckets_bp: vec![1, 2, 3],
+        roll_forward_tolerance: 100,
+        ..Config::default()
+    };
     c.anchor.max_leaves = 7;
-    c.disclosure_buckets_bp = vec![1, 2, 3];
     c.features.dev_dealer = true;
-    c.roll_forward_tolerance = 100;
     assert_eq!(Config::from_yaml_str(&c.to_yaml_string()).unwrap(), c);
 }
 

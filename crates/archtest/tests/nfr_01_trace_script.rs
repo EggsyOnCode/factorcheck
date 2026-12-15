@@ -14,9 +14,12 @@
 //!   * bullets `- I<n>.` (invariants, I1..I11);
 //!   * numbered items `<n>. ` inside the section headed `### 9.4 Golden scenarios` (until the next heading);
 //!     scenario n becomes ID `S<NN>` (zero padded to 2).
+//!
 //! A test covers an ID when its last `::` segment starts with the ID lowercased, `-` -> `_`, plus `_`
 //! (FR-INV-02 -> `fr_inv_02_`, I1 -> `i1_` (so `i10_x` does NOT cover I1), S01 -> `s01_`, NFR-13 -> `nfr_13_`).
+//!
 //! Output, one line per ID in SRS order, then the summary:
+//! ```text
 //!   COVERED <ID> <first covering test, last segment, sorted>
 //!   DEFERRED <ID> target_stage=<N>
 //!   MISSING <ID>
@@ -24,6 +27,7 @@
 //!   UNKNOWN-DEFERRED <ID>            (deferred entry naming an ID absent from the SRS)
 //!   MALFORMED-DEFERRED <ID> <field>  (entry lacks reason or target_stage)
 //!   SUMMARY covered=<a> deferred=<b> missing=<c> ignored_unlisted=<d>
+//! ```
 //! Exit: 0 iff missing=0, ignored_unlisted=0 and no UNKNOWN/MALFORMED. With --report-only, missing alone does
 //! not fail (Stage 0 reports only); ignored_unlisted, UNKNOWN-DEFERRED and MALFORMED-DEFERRED always fail.
 //! Makefile: `make trace` calls the script with --report-only (Stage 0), `make trace-strict` without it; the

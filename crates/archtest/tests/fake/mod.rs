@@ -28,6 +28,8 @@ pub struct Ws {
     pkgs: Vec<P>,
 }
 
+type Entry = (String, Option<String>, Vec<(String, Kind)>);
+
 pub const ROOT: &str = "/fake/ws";
 
 impl Ws {
@@ -62,7 +64,7 @@ impl Ws {
 
     pub fn json(&self) -> String {
         // every dependency name that is not declared as a package becomes an external leaf
-        let mut all: Vec<(String, Option<String>, Vec<(String, Kind)>)> = self
+        let mut all: Vec<Entry> = self
             .pkgs
             .iter()
             .map(|p| (p.name.clone(), p.dir.clone(), p.deps.clone()))

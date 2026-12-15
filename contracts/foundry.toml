@@ -1,0 +1,9 @@
+# LogAnchor contract project (FR-ANC-*, D-09). solc is pinned exactly (D-15, NFR-14).
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+libs = ["lib"]
+solc = "0.8.28"
+auto_detect_solc = false

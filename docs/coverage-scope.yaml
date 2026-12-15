@@ -154,8 +154,6 @@ files:
     lane: s4-l4d
   - path: crates/harness/src/runner.rs
     lane: s4-l4d
-  - path: crates/harness/src/doubles.rs
-    lane: s4-l4d
   - path: crates/adapters/zktls/src/jsonpath.rs
     lane: s3-l3b
   - path: crates/adapters/zktls/src/mapping.rs
@@ -220,3 +218,21 @@ files:
     lane: s4-l4facts
   - path: crates/app/src/core.rs
     lane: s4-l4facts
+  - path: crates/harness/src/lib.rs
+    lane: s4-l4wire
+  - path: crates/harness/src/world.rs
+    lane: s4-l4wire
+  - path: crates/harness/src/reconcile.rs
+    lane: s4-l4wire
+  - path: crates/harness/src/fixtures.rs
+    lane: s4-l4wire
+  - path: crates/harness/src/recorder.rs
+    lane: s4-l4wire
+  - path: crates/harness/src/proxy.rs
+    lane: s4-l4wire
+  - path: crates/harness/src/support.rs
+    lane: s4-l4wire
+  - path: crates/harness/src/bin/record_presentations.rs
+    lane: s4-l4wire
+  - path: bin/factorcheck/src/delegates.rs
+    lane: s4-l4wire

@@ -621,6 +621,16 @@ version = "0.0.0"
 [[package]]
 name = "factorcheck-http"
 version = "0.0.0"
+dependencies = [
+ "ed25519-dalek",
+ "factorcheck-app",
+ "factorcheck-domain",
+ "factorcheck-ports",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
+]
 
 [[package]]
 name = "factorcheck-membus"

@@ -2,6 +2,7 @@
 //! One test crate so that the shared fixtures are compiled once (no per-file dead-code noise).
 
 mod common;
+mod fr_zk_03_facts_from_proof;
 mod nfr_05_privacy_logs;
 mod nfr_06_concurrency;
 mod nfr_07_idempotency;

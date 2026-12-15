@@ -11,7 +11,7 @@
 //!     roll_forward_tolerance: u64                     = 0 (minor units)
 //!     min_grade: Grade                                = Grade::A     (enum Grade { A, B, C }, serde "A"|"B"|"C")
 //!     intent_expiry_secs: u64                         = 600
-//!     concentration_limit: ConcentrationLimit { per_customer_bp: u16 = 10_000 }
+//!     concentration_limit: ConcentrationLimit { per_customer_bp: u16 = 2_500 }  (D-32 confirmed)
 //!     features: Features { interactive_zktls, nitro, dev_dealer, accept_simulated_enclave: bool, all false }
 //!   Config::from_yaml_str(&str) -> Result<Config, ConfigError>   // defaults for absent keys (also nested), then validate
 //!   Config::from_path(&Path) -> Result<Config, ConfigError>
@@ -43,7 +43,7 @@ fn nfr_13_defaults_match_the_stage0_freeze_list() {
     assert_eq!(c.roll_forward_tolerance, 0);
     assert_eq!(c.min_grade, Grade::A);
     assert_eq!(c.intent_expiry_secs, 600);
-    assert_eq!(c.concentration_limit.per_customer_bp, 10_000);
+    assert_eq!(c.concentration_limit.per_customer_bp, 2_500);
     assert!(!c.features.interactive_zktls);
     assert!(!c.features.nitro);
     assert!(!c.features.dev_dealer);

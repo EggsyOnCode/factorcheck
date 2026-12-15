@@ -8,17 +8,31 @@
 //!   archtest::check_sources(files: &[(&str, &str)]) -> Vec<Violation>   // (workspace-relative path, file text), domain sources only
 //!   archtest::scan_domain(workspace_root: &Path) -> Result<Vec<Violation>, Error> // reads crates/domain/src/**/*.rs, calls check_sources
 //!   struct Violation { pub rule: Rule, pub package: String, pub dependency: String }  // Debug + Clone
-//!   enum Rule { DomainAllowlist, ContextIsolation, NoHashCollections, AppNoAdapters,
-//!               EnclaveIsolation, ThresholdMinimal, TestkitDevOnly, CryptoAllowlist }
-//! Layers are identified by workspace-relative directory (crates/domain, crates/app, crates/adapters/*,
-//! crates/enclave, crates/voprf-threshold, crates/testkit), never by package name.
-//! Rules: domain normal deps = {sha2, thiserror}, dev deps additionally {proptest, testkit}, no workspace deps;
-//! app: no direct dependency of any kind on crates/adapters/*, and none transitively over normal edges;
-//! enclave: normal workspace deps only {domain, voprf-threshold}, no networking crate (reqwest, hyper, axum,
-//! rustls, openssl, native-tls, tonic, h2, ureq, ...) transitively over normal edges; vsock transport allowed;
-//! voprf-threshold deps only {voprf, curve25519-dalek, sha2}; testkit only as a dev-dependency;
-//! crypto allowlist: no direct dep on unlisted crypto crates (openssl, ring, rsa, md5, ...); allowed: sha2,
-//! voprf, curve25519-dalek, ed25519-dalek, aws-nitro-enclaves-nsm-api, tlsn*, subtle, zeroize, rand/OsRng.
+//!   enum Rule { DomainAllowlist, PortsAllowlist, AppAllowlist, ContextIsolation, NoHashCollections,
+//!               AppNoAdapters, EnclaveIsolation, ThresholdMinimal, TestkitDevOnly, CryptoAllowlist }
+//!               (PortsAllowlist and AppAllowlist are new in round 2, D-41)
+//! Layers are identified by workspace-relative directory, never by package name.
+//!
+//! Round 2 (D-40, D-41, D-44, D-46): strict FULL direct-dependency allowlists for the restricted layers, so an
+//! unknown crate cannot slip through. Direct normal dependencies, by crate name (workspace members by layer):
+//!   domain (Rule::DomainAllowlist):   sha2, thiserror, regex, serde, hmac; no workspace crate. Dev: proptest,
+//!                                     testkit.
+//!   ports (Rule::PortsAllowlist):     workspace {domain}, serde, thiserror.
+//!   app (Rule::AppAllowlist):         workspace {domain, ports, config}, serde, thiserror. (Dev deps are not
+//!                                     restricted by the allowlist; rule 3 still bans adapters of any kind.)
+//!   enclave (Rule::EnclaveIsolation): workspace {domain, voprf-threshold}, sha2, serde, thiserror, ed25519-dalek,
+//!                                     tlsn-core, curve25519-dalek, zeroize, rand_core, getrandom,
+//!                                     aws-nitro-enclaves-nsm-api. NOTE: the vsock transport is absent from
+//!                                     the D-44 list and therefore rejected until a decision adds it.
+//!   voprf-threshold (Rule::ThresholdMinimal): curve25519-dalek, sha2, voprf, subtle, zeroize, thiserror.
+//! Adapters, services and bin (Rule::CryptoAllowlist): a curated registry of KNOWN crypto crates; a direct
+//! dependency that is in the registry must be approved: tlsn and tlsn-*, voprf, curve25519-dalek, sha2,
+//! ed25519-dalek, aws-nitro-enclaves-nsm-api, hmac, alloy and alloy-*, k256, sha3, rand_core, getrandom,
+//! zeroize, subtle. The registry must contain at least openssl, ring, rsa, md5, hpke, hpke-rs,
+//! chacha20poly1305, x25519-dalek, hkdf. Crates absent from the registry (e.g. serde_json) are not restricted.
+//! Transitive check (domain, enclave, voprf-threshold; normal edges): a reachable package that is a known
+//! networking crate, or a known crypto crate that is not approved, is a violation of the layer's own rule,
+//! with Violation.dependency = the offending transitive crate.
 mod common;
 mod fake;
 use archtest::{check_all, Rule};
@@ -98,13 +112,13 @@ fn nfr_04_archtest_healthy_fixture_passes() {
 // ---- rule 1: domain --------------------------------------------------------------------------
 
 #[test]
-fn nfr_04_rule1_domain_rejects_unlisted_external_crate() {
-    let ws = replace_domain(vec![n("sha2"), n("thiserror"), n("serde")]);
+fn nfr_04_rule1_domain_rejects_unknown_external_crate() {
+    let ws = replace_domain(vec![n("sha2"), n("thiserror"), n("itoa")]);
     let v = check_all(&ws.graph());
     assert!(
         v.iter().any(|x| x.rule == Rule::DomainAllowlist
             && x.package.contains("domain")
-            && x.dependency == "serde"),
+            && x.dependency == "itoa"),
         "{v:?}"
     );
 }
@@ -240,7 +254,7 @@ fn dedupe(ws: Ws, name: &str) -> Ws {
 // ---- rule 4 + D-27: enclave isolation -----------------------------------------------------------
 
 #[test]
-fn nfr_04_rule4_enclave_may_depend_on_domain_voprf_threshold_and_vsock_transport() {
+fn nfr_04_rule4_enclave_may_depend_on_domain_and_voprf_threshold() {
     let v = check_all(&healthy().graph());
     assert!(!rules(&v).contains(&Rule::EnclaveIsolation), "{v:?}");
 }
@@ -448,6 +462,16 @@ fn nfr_04_crypto_allowlist_accepts_the_named_crates() {
             n("aws-nitro-enclaves-nsm-api"),
             n("zeroize"),
             n("subtle"),
+            // D-41 approved set
+            n("hmac"),
+            n("k256"),
+            n("sha3"),
+            n("alloy"),
+            n("alloy-primitives"),
+            n("tlsn-core"),
+            n("tlsn"),
+            n("rand_core"),
+            n("getrandom"),
         ],
     );
     let v = check_all(&ws.without_earlier("factorcheck-operator").graph());

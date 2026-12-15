@@ -73,6 +73,7 @@ impl<U: UnitOfWork> App<U> {
                     }
                 }
                 let mut batch = Batch::default();
+                let mut created = BTreeMap::new();
                 let mut ids = Vec::with_capacity(cmd.records.len());
                 for record in &cmd.records {
                     let id = EvidenceId::from_bytes(derive::<16>(
@@ -83,6 +84,18 @@ impl<U: UnitOfWork> App<U> {
                         ],
                     ));
                     ids.push(id);
+                    if let Some(shared) = created.get(&id) {
+                        // FR-INV-01: a second record of one shared proof still applies its own fact.
+                        self.apply_fact(
+                            tx,
+                            &cmd.program_id,
+                            shared,
+                            &record.fact,
+                            now,
+                            &mut batch,
+                        )?;
+                        continue;
+                    }
                     if tx.evidence().load(&id)?.is_some() {
                         continue;
                     }
@@ -101,10 +114,12 @@ impl<U: UnitOfWork> App<U> {
                     );
                     tx.evidence().save(&evidence, 0)?;
                     fx.evidence.push(id);
+                    let evidence_ref = evidence.evidence_ref();
+                    created.insert(id, evidence_ref);
                     self.apply_fact(
                         tx,
                         &cmd.program_id,
-                        &evidence.evidence_ref(),
+                        &evidence_ref,
                         &record.fact,
                         now,
                         &mut batch,

@@ -451,3 +451,17 @@ Decision: I10 ingestion carries opening and closing receivables in the factor bo
 | D-S0b-20 (HPKE denylist) | resolved by D-41, D-44, D-45 |
 | D-S0b-21 (numbering note) | resolved by this renumbering |
 
+
+## Lane s1-l1a provisional decisions (PROVISIONAL, test author)
+
+### D-s1-l1a-1: `FreshnessLimit::from_secs(0)` is invalid  (PROVISIONAL)
+Context: SRS 3.3 and I2 leave the valid range of `FreshnessLimit` open; the constructor returns `Result`.
+Decision: zero seconds is `DomainError::InvalidValue` (a zero limit makes every fact instantly stale); every positive `u64` is valid. Tests: `srs_3_3_freshness_limit_positive_seconds_valid_zero_invalid`.
+
+### D-s1-l1a-2: Normalization YAML loader API  (PROVISIONAL)
+Context: D-49.18 names the adapter but Stage 0 froze no function names.
+Decision: `parse_profile(&str)`, `load_profile(&Path)` and `load_dir(&Path)` in `factorcheck_normalization_yaml`, each returning `Result<_, ReceivablesError>`; an unknown `op` is `UnknownTransform`, every other schema violation is `InvalidProfile`; `load_profile` enforces `<slug>@<version>.yaml` with slug `[a-z0-9-]+` and the version equal to the file's `version`; `load_dir` reads `*.yaml` in file-name order and stops at the first invalid file. `config/normalization/` must hold at least one valid profile.
+
+### D-s1-l1a-3: Where L1a tests live  (PROVISIONAL)
+Context: domain dev-dependencies are limited to `proptest` (NFR-04), so JSON tests and the vector file need other tools.
+Decision: domain integration tests (`crates/domain/tests`) use only std, `proptest`, and the domain's own normal dependencies (`sha2`, `hmac`, `serde`'s value deserializers); the vector file is read with a small JSON reader inside the test. JSON wire-form tests live in `crates/testkit/tests/srs_3_3_wire_json.rs` (testkit gains `factorcheck-domain` and dev-dependency `serde_json`). Value-object tests without an FR ID use the prefixes `srs_3_3_`, `srs_1_4_`, `srs_3_4_`.

@@ -11,3 +11,6 @@ thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 hmac = "0.12"
+
+[dev-dependencies]
+proptest = "1"

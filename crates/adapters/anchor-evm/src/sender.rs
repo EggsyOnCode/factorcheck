@@ -17,7 +17,8 @@ impl SenderKey {
             .strip_prefix("0x")
             .or_else(|| t.strip_prefix("0X"))
             .unwrap_or(t);
-        let bytes = alloy::primitives::hex::decode(digits).map_err(|_| PortError::InvalidArgument)?;
+        let bytes =
+            alloy::primitives::hex::decode(digits).map_err(|_| PortError::InvalidArgument)?;
         let arr: [u8; 32] = bytes.try_into().map_err(|_| PortError::InvalidArgument)?;
         PrivateKeySigner::from_bytes(&B256::from(arr))
             .map(SenderKey)

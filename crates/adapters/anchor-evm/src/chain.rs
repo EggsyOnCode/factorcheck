@@ -68,7 +68,10 @@ async fn bounded<T>(
 }
 
 fn txref(hash: B256) -> TxRef {
-    TxRef(format!("0x{}", alloy::primitives::hex::encode(hash.as_slice())))
+    TxRef(format!(
+        "0x{}",
+        alloy::primitives::hex::encode(hash.as_slice())
+    ))
 }
 
 fn key_of(a: &SignedAnchor) -> AnchorKey {
@@ -115,9 +118,11 @@ impl Chain {
     }
 
     async fn record(&self, program: B256) -> Result<ILogAnchor::AnchorRecord, PortError> {
-        let req = TransactionRequest::default()
-            .to(self.contract)
-            .input(LogAnchor::latestCall { programId: program }.abi_encode().into());
+        let req = TransactionRequest::default().to(self.contract).input(
+            LogAnchor::latestCall { programId: program }
+                .abi_encode()
+                .into(),
+        );
         let out = bounded(self.provider.call(req)).await?;
         LogAnchor::latestCall::abi_decode_returns(&out).map_err(|_| PortError::Integrity)
     }
@@ -160,7 +165,11 @@ impl Chain {
     ) -> Result<TxRef, PortError> {
         let key = key_of(a);
         let program = B256::from(key.0);
-        let pending = in_flight.lock().map_err(|_| PortError::Internal)?.get(&key).copied();
+        let pending = in_flight
+            .lock()
+            .map_err(|_| PortError::Internal)?
+            .get(&key)
+            .copied();
         if let Some(h) = pending {
             let hash = B256::from(h);
             if self.wait_receipt(hash).await? {
@@ -199,7 +208,9 @@ impl Chain {
             .input(call.abi_encode().into());
         let hash = {
             let _guard = self.send_lock.lock().await;
-            *bounded(self.provider.send_transaction(req)).await?.tx_hash()
+            *bounded(self.provider.send_transaction(req))
+                .await?
+                .tx_hash()
         };
         in_flight
             .lock()
@@ -215,7 +226,10 @@ impl Chain {
         }
     }
 
-    pub(crate) async fn latest(&self, program: &ProgramId) -> Result<Option<SignedAnchor>, PortError> {
+    pub(crate) async fn latest(
+        &self,
+        program: &ProgramId,
+    ) -> Result<Option<SignedAnchor>, PortError> {
         let pid = B256::from(*program.as_bytes());
         let rec = self.record(pid).await?;
         if rec.nonce == 0 {
@@ -229,7 +243,8 @@ impl Chain {
         if tx.to() != Some(self.contract) {
             return Err(PortError::Integrity);
         }
-        let call = LogAnchor::publishCall::abi_decode(tx.input()).map_err(|_| PortError::Integrity)?;
+        let call =
+            LogAnchor::publishCall::abi_decode(tx.input()).map_err(|_| PortError::Integrity)?;
         if call.programId != pid
             || call.epoch != rec.epoch
             || call.size != rec.size
@@ -274,6 +289,9 @@ impl Chain {
 }
 
 fn forget(in_flight: &InFlight, key: &AnchorKey) -> Result<(), PortError> {
-    in_flight.lock().map_err(|_| PortError::Internal)?.remove(key);
+    in_flight
+        .lock()
+        .map_err(|_| PortError::Internal)?
+        .remove(key);
     Ok(())
 }

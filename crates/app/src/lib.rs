@@ -8,7 +8,16 @@
 //! Depends on `factorcheck-domain` and `factorcheck-ports` only (SRS 6.3 rule 3: never on adapters).
 
 pub mod app;
+mod codec;
 pub mod commands;
+mod core;
+mod evidence_uc;
+mod financing_uc;
+mod hashing;
+mod program_uc;
+mod reconciliation_uc;
+mod registry_uc;
+mod scheduler;
 pub mod services;
 pub mod telemetry;
 pub mod views;

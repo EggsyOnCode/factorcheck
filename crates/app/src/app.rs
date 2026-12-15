@@ -10,6 +10,7 @@ use crate::commands::{
     ClosePurchase, ConsentToDisclose, CreateProgram, IngestSourceRecords, OpenRegistrationIntent,
     RecordReceipt, Register, RegisterParticipant, ScheduleRun, SubmitOffer, SubmitSealedInput,
 };
+use crate::core::Runtime;
 use crate::services::{
     EvidenceService, FinancingService, ProgramService, ReconciliationService, RegistryService,
     Scheduler,
@@ -73,109 +74,111 @@ pub struct App<U: UnitOfWork> {
     pub deps: AppDeps,
     /// Typed configuration (NFR-13): anchor period and size, intent expiry bound, freshness.
     pub config: Config,
+    pub(crate) runtime: Runtime,
 }
 
 impl<U: UnitOfWork> App<U> {
     /// Builds the application from its ports and configuration.
-    pub fn new(_uow: U, _deps: AppDeps, _config: Config) -> App<U> {
-        todo!("L4a: application wiring, D-14")
+    pub fn new(uow: U, deps: AppDeps, config: Config) -> App<U> {
+        App {
+            uow,
+            deps,
+            config,
+            runtime: Runtime::default(),
+        }
     }
 }
 
 impl<U: UnitOfWork> ProgramService for App<U> {
-    fn create_program(&self, _cmd: CreateProgram) -> Result<ProgramId, AppError> {
-        todo!("L4a: create_program, FR-API-01, NFR-07")
+    fn create_program(&self, cmd: CreateProgram) -> Result<ProgramId, AppError> {
+        self.create_program_uc(cmd)
     }
-    fn register_participant(&self, _cmd: RegisterParticipant) -> Result<ParticipantId, AppError> {
-        todo!("L4a: register_participant, FR-API-01, NFR-07")
+    fn register_participant(&self, cmd: RegisterParticipant) -> Result<ParticipantId, AppError> {
+        self.register_participant_uc(cmd)
     }
 }
 
 impl<U: UnitOfWork> EvidenceService for App<U> {
-    fn ingest(&self, _cmd: IngestSourceRecords) -> Result<Vec<EvidenceId>, AppError> {
-        todo!("L4a: ingest, FR-SRC-01, NFR-07")
+    fn ingest(&self, cmd: IngestSourceRecords) -> Result<Vec<EvidenceId>, AppError> {
+        self.ingest_uc(cmd)
     }
-    fn evidence(
-        &self,
-        _id: EvidenceId,
-        _as_party: ParticipantId,
-    ) -> Result<EvidenceView, AppError> {
-        todo!("L4a: evidence view, FR-API-01")
+    fn evidence(&self, id: EvidenceId, as_party: ParticipantId) -> Result<EvidenceView, AppError> {
+        self.evidence_uc(id, as_party)
     }
-    fn verify(&self, _id: EvidenceId, _as_party: ParticipantId) -> Result<EvidenceView, AppError> {
-        todo!("L4a: evidence verify, FR-FIN-02")
+    fn verify(&self, id: EvidenceId, as_party: ParticipantId) -> Result<EvidenceView, AppError> {
+        self.verify_uc(id, as_party)
     }
 }
 
 impl<U: UnitOfWork> FinancingService for App<U> {
-    fn submit_offer(&self, _cmd: SubmitOffer) -> Result<PurchaseId, AppError> {
-        todo!("L4a: submit_offer, FR-FIN-01, NFR-07")
+    fn submit_offer(&self, cmd: SubmitOffer) -> Result<PurchaseId, AppError> {
+        self.submit_offer_uc(cmd)
     }
-    fn record_receipt(&self, _cmd: RecordReceipt) -> Result<(), AppError> {
-        todo!("L4a: record_receipt, FR-FIN-07, NFR-07")
+    fn record_receipt(&self, cmd: RecordReceipt) -> Result<(), AppError> {
+        self.record_receipt_uc(cmd)
     }
-    fn close(&self, _cmd: ClosePurchase) -> Result<(), AppError> {
-        todo!("L4a: close, FR-FIN-07, FR-FIN-08, NFR-07")
+    fn close(&self, cmd: ClosePurchase) -> Result<(), AppError> {
+        self.close_uc(cmd)
     }
-    fn status(&self, _id: PurchaseId, _as_party: ParticipantId) -> Result<PurchaseView, AppError> {
-        todo!("L4a: purchase status, NFR-09")
+    fn status(&self, id: PurchaseId, as_party: ParticipantId) -> Result<PurchaseView, AppError> {
+        self.status_uc(id, as_party)
     }
 }
 
 impl<U: UnitOfWork> RegistryService for App<U> {
-    fn open_intent(&self, _cmd: OpenRegistrationIntent) -> Result<IntentToken, AppError> {
-        todo!("L4a: open_intent, FR-REG-05")
+    fn open_intent(&self, cmd: OpenRegistrationIntent) -> Result<IntentToken, AppError> {
+        self.open_intent_uc(cmd)
     }
-    fn register(&self, _cmd: Register) -> Result<RegistrationReceipt, AppError> {
-        todo!("L4a: register, FR-REG-04, FR-REG-07, D-30, NFR-06, NFR-07")
+    fn register(&self, cmd: Register) -> Result<RegistrationReceipt, AppError> {
+        self.register_uc(cmd)
     }
-    fn audit(&self, _program: ProgramId, _at: TreeSize) -> Result<AuditReport, AppError> {
-        todo!("L4a: audit, FR-REG-10")
+    fn audit(&self, program: ProgramId, at: TreeSize) -> Result<AuditReport, AppError> {
+        self.audit_uc(program, at)
     }
     fn inclusion(
         &self,
-        _program: ProgramId,
-        _index: LeafIndex,
-        _size: TreeSize,
+        program: ProgramId,
+        index: LeafIndex,
+        size: TreeSize,
     ) -> Result<InclusionProof, AppError> {
-        todo!("L4a: inclusion, FR-REG-08")
+        self.inclusion_uc(program, index, size)
     }
     fn consistency(
         &self,
-        _program: ProgramId,
-        _old: TreeSize,
-        _new: TreeSize,
+        program: ProgramId,
+        old: TreeSize,
+        new: TreeSize,
     ) -> Result<ConsistencyProof, AppError> {
-        todo!("L4a: consistency, FR-REG-08")
+        self.consistency_uc(program, old, new)
     }
-    fn latest_anchor(&self, _program: ProgramId) -> Result<Option<SignedAnchor>, AppError> {
-        todo!("L4a: latest_anchor, FR-API-01")
+    fn latest_anchor(&self, program: ProgramId) -> Result<Option<SignedAnchor>, AppError> {
+        self.latest_anchor_uc(program)
     }
 }
 
 impl<U: UnitOfWork> ReconciliationService for App<U> {
-    fn schedule(&self, _cmd: ScheduleRun) -> Result<RunId, AppError> {
-        todo!("L4a: schedule, FR-REC-01, NFR-07")
+    fn schedule(&self, cmd: ScheduleRun) -> Result<RunId, AppError> {
+        self.schedule_uc(cmd)
     }
-    fn result(&self, _id: RunId, _as_party: ParticipantId) -> Result<RunView, AppError> {
-        todo!("L4a: result, FR-REC-06, I7")
+    fn result(&self, id: RunId, as_party: ParticipantId) -> Result<RunView, AppError> {
+        self.result_uc(id, as_party)
     }
     fn attestation(&self) -> Result<AttestationDoc, AppError> {
-        todo!("L4a: attestation, FR-REC-02")
+        self.attestation_uc()
     }
-    fn submit_input(&self, _cmd: SubmitSealedInput) -> Result<(), AppError> {
-        todo!("L4a: submit_input, FR-REC-01, NFR-07")
+    fn submit_input(&self, cmd: SubmitSealedInput) -> Result<(), AppError> {
+        self.submit_input_uc(cmd)
     }
-    fn consent(&self, _cmd: ConsentToDisclose) -> Result<AlertView, AppError> {
-        todo!("L4a: consent, FR-ALR-01, D-10")
+    fn consent(&self, cmd: ConsentToDisclose) -> Result<AlertView, AppError> {
+        self.consent_uc(cmd)
     }
-    fn alerts(&self, _as_party: ParticipantId) -> Result<Vec<AlertView>, AppError> {
-        todo!("L4a: alerts, FR-ALR-03")
+    fn alerts(&self, as_party: ParticipantId) -> Result<Vec<AlertView>, AppError> {
+        self.alerts_uc(as_party)
     }
 }
 
 impl<U: UnitOfWork> Scheduler for App<U> {
-    fn tick(&self, _now: Instant) -> Result<(), AppError> {
-        todo!("L4a: scheduler tick, D-03, D-14, FR-REG-09")
+    fn tick(&self, now: Instant) -> Result<(), AppError> {
+        self.tick_uc(now)
     }
 }

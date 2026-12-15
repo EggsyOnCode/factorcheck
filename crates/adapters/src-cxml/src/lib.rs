@@ -81,7 +81,7 @@ fn parse_invoice(req: &Node, customer: &CustomerId) -> Result<InvoiceFact, Sourc
     let money = fields::one(gross.kids("Money"), "original_amount")?;
 
     Ok(InvoiceFact {
-        customer: customer.clone(),
+        customer: *customer,
         customer_invoice_ref: CustomerInvoiceRef::new(id)
             .map_err(|_| rejected("customer_invoice_ref"))?,
         po_no: PoNumber::new(order_id).map_err(|_| rejected("po_no"))?,
@@ -176,7 +176,7 @@ impl CxmlAdapter {
             });
         }
         Ok(StatusFact {
-            customer: self.config.customer.clone(),
+            customer: self.config.customer,
             customer_invoice_ref: st.invoice_ref.clone(),
             po_no: PoNumber::new(po).map_err(|_| rejected("po_no"))?,
             status: st.status,

@@ -98,7 +98,7 @@ fn parse_invoice(root: &Node, customer: &CustomerId) -> Result<InvoiceFact, Sour
     let issue = header_text(root, "IssueDate", "invoice_date")?;
     let due = fields::at_most_one(root.kids(CBC, "DueDate"), "due_date")?;
     Ok(InvoiceFact {
-        customer: customer.clone(),
+        customer: *customer,
         customer_invoice_ref: CustomerInvoiceRef::new(id)
             .map_err(|_| rejected("customer_invoice_ref"))?,
         po_no,
@@ -122,7 +122,7 @@ fn parse_credit(root: &Node, customer: &CustomerId) -> Result<CreditFact, Source
     let amount = payable(root, "amount")?;
     let issue = header_text(root, "IssueDate", "credit_date")?;
     Ok(CreditFact {
-        customer: customer.clone(),
+        customer: *customer,
         customer_invoice_ref: CustomerInvoiceRef::new(&invoice_id.text)
             .map_err(|_| rejected("customer_invoice_ref"))?,
         po_no,
@@ -255,7 +255,7 @@ impl UblAdapter {
             });
         }
         Ok(StatusFact {
-            customer: self.config.customer.clone(),
+            customer: self.config.customer,
             customer_invoice_ref: st.invoice_ref.clone(),
             po_no: PoNumber::new(po).map_err(|_| rejected("po_no"))?,
             status: st.status,

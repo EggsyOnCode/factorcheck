@@ -11,6 +11,7 @@ mod fr_api_01_node_server;
 mod fr_api_02_node_remote;
 mod fr_api_02_node_remote_lifecycle;
 mod fr_rec_03_node_enclave;
+mod fr_rec_04_node_unmatched;
 mod fr_reg_01_node;
 mod fr_reg_02_node;
 mod fr_reg_05_node;

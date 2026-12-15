@@ -3,4 +3,5 @@
 //! the engine tests (a TEST-ONLY identity sealer and opener: the HPKE crate is pending, D-41).
 
 mod common;
+mod fr_rec_04_unmatched_port;
 mod fr_rec_port;

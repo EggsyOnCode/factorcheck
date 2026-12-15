@@ -169,6 +169,9 @@ pub(super) fn alert_json(alert: &AlertContent) -> String {
                 None => object,
             }
         }
+        AlertContent::UnmatchedPurchase { .. } | AlertContent::UnmatchedSupplier => {
+            todo!("D-55: canonical JSON of the unmatched alerts (lane s4-l4unmatched)")
+        }
         AlertContent::RunCompleted => base,
     }
     .render()

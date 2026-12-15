@@ -435,7 +435,8 @@ fn subtree_hash(hashes: &[NodeHash]) -> NodeHash {
 
 /// Largest power of two strictly less than `n` (n >= 2).
 fn largest_power_of_two_below(n: usize) -> usize {
-    1usize << (usize::BITS - 1 - (n - 1).leading_zeros())
+    let one: usize = 1;
+    one << (usize::BITS - 1 - (n - 1).leading_zeros())
 }
 
 /// What `factorcheck log audit` recomputes from the public log alone (FR-REG-10).

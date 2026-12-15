@@ -24,3 +24,15 @@ files:
     lane: s1-l1b
   - path: crates/domain/src/shared/kinds.rs
     lane: s1-l1b
+  - path: crates/adapters/src-cxml/src/lib.rs
+    lane: s1-l1c
+  - path: crates/adapters/src-cxml/src/fields.rs
+    lane: s1-l1c
+  - path: crates/adapters/src-cxml/src/xml.rs
+    lane: s1-l1c
+  - path: crates/adapters/src-ubl/src/lib.rs
+    lane: s1-l1c
+  - path: crates/adapters/src-ubl/src/fields.rs
+    lane: s1-l1c
+  - path: crates/adapters/src-ubl/src/xml.rs
+    lane: s1-l1c

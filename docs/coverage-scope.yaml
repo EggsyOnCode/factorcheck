@@ -142,3 +142,9 @@ files:
     lane: s4-l4b
   - path: crates/adapters/http/src/routes.rs
     lane: s4-l4b
+  - path: crates/adapters/cli/src/lib.rs
+    lane: s4-l4c
+  - path: crates/adapters/cli/src/args.rs
+    lane: s4-l4c
+  - path: crates/adapters/cli/src/exec.rs
+    lane: s4-l4c

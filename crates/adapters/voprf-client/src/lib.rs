@@ -111,12 +111,13 @@ pub fn derive_tag<R: RngCore + CryptoRng>(
             discarded,
         });
     }
-    let output = combine_and_finalize(input, &blinded.state, &verified, THRESHOLD).map_err(|_| {
-        TagError::InsufficientShares {
-            verified: verified.len(),
-            discarded: discarded.clone(),
-        }
-    })?;
+    let output =
+        combine_and_finalize(input, &blinded.state, &verified, THRESHOLD).map_err(|_| {
+            TagError::InsufficientShares {
+                verified: verified.len(),
+                discarded: discarded.clone(),
+            }
+        })?;
     let mut value = [0u8; 32];
     value.copy_from_slice(&output[..32]);
     Ok(DerivedTag {

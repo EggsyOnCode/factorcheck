@@ -44,3 +44,9 @@ files:
     lane: s2-l2c
   - path: crates/adapters/voprf-client/src/lib.rs
     lane: s2-l2c
+  - path: services/operator/src/share.rs
+    lane: s2-l2c
+  - path: services/operator/src/operator.rs
+    lane: s2-l2c
+  - path: services/operator/src/http.rs
+    lane: s2-l2c

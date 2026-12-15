@@ -106,7 +106,10 @@ pub fn lagrange_coefficients_at_zero(indices: &[u8]) -> Result<Vec<Scalar>, Thre
             return Err(ThresholdError::DuplicateOperator);
         }
     }
-    let xs: Vec<Scalar> = indices.iter().map(|&i| Scalar::from(u64::from(i))).collect();
+    let xs: Vec<Scalar> = indices
+        .iter()
+        .map(|&i| Scalar::from(u64::from(i)))
+        .collect();
     Ok(xs
         .iter()
         .enumerate()

@@ -35,10 +35,10 @@ ci:
 
 # Stage 0: report only (D-32). Prints one line per ID and a SUMMARY.
 trace: $(TRACE_DIR)/lists
-	bash scripts/trace.sh --srs docs/srs.md --tests $(TRACE_DIR)/tests.txt --ignored $(TRACE_DIR)/ignored.txt --deferred docs/trace-deferred.yaml --report-only
+	bash scripts/trace.sh --srs docs/srs.md --tests $(TRACE_DIR)/tests.txt --ignored $(TRACE_DIR)/ignored.txt --sol-tests $(TRACE_DIR)/sol-tests.txt --deferred docs/trace-deferred.yaml --report-only
 
 trace-strict: $(TRACE_DIR)/lists
-	bash scripts/trace.sh --srs docs/srs.md --tests $(TRACE_DIR)/tests.txt --ignored $(TRACE_DIR)/ignored.txt --deferred docs/trace-deferred.yaml
+	bash scripts/trace.sh --srs docs/srs.md --tests $(TRACE_DIR)/tests.txt --ignored $(TRACE_DIR)/ignored.txt --sol-tests $(TRACE_DIR)/sol-tests.txt --deferred docs/trace-deferred.yaml
 
 # Always regenerated: the test list must reflect the current tree.
 .PHONY: $(TRACE_DIR)/lists
@@ -48,6 +48,7 @@ $(TRACE_DIR)/lists:
 	grep -E ': test$$' $(TRACE_DIR)/all.txt > $(TRACE_DIR)/tests.txt
 	cargo test --workspace -q -- --list --ignored > $(TRACE_DIR)/ignored-all.txt
 	{ grep -E ': test$$' $(TRACE_DIR)/ignored-all.txt || true; } > $(TRACE_DIR)/ignored.txt
+	{ grep -rhoE 'function (test|testFuzz|testFail)_[A-Za-z0-9_]*' contracts/test --include='*.sol' || true; } | sed 's/^function //' | sort -u > $(TRACE_DIR)/sol-tests.txt
 
 # NFR-02: Stage 0 gate is explicitly empty (see the test header); registered comparisons run from Stage 3.
 determinism:

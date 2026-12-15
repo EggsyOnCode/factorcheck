@@ -7,11 +7,15 @@
 //!
 //! Depends on `factorcheck-domain` and `factorcheck-ports` only (SRS 6.3 rule 3: never on adapters).
 
+pub mod app;
 pub mod commands;
 pub mod services;
+pub mod telemetry;
 pub mod views;
 
+pub use app::*;
 pub use commands::*;
 pub use factorcheck_ports::AppError;
 pub use services::*;
+pub use telemetry::*;
 pub use views::*;

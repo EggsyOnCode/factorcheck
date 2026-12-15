@@ -535,9 +535,14 @@ version = "0.0.0"
 name = "factorcheck-app"
 version = "0.0.0"
 dependencies = [
+ "ed25519-dalek",
+ "factorcheck-config",
  "factorcheck-domain",
  "factorcheck-ports",
+ "factorcheck-testkit",
+ "proptest",
  "serde",
+ "sha2",
 ]
 
 [[package]]
@@ -620,10 +625,18 @@ version = "0.0.0"
 [[package]]
 name = "factorcheck-membus"
 version = "0.0.0"
+dependencies = [
+ "factorcheck-domain",
+ "factorcheck-ports",
+]
 
 [[package]]
 name = "factorcheck-memstore"
 version = "0.0.0"
+dependencies = [
+ "factorcheck-domain",
+ "factorcheck-ports",
+]
 
 [[package]]
 name = "factorcheck-mock-bank"
@@ -787,6 +800,9 @@ dependencies = [
  "ciborium",
  "ed25519-dalek",
  "factorcheck-domain",
+ "factorcheck-membus",
+ "factorcheck-memstore",
+ "factorcheck-taglog",
  "p384",
  "serde",
  "serde_json",

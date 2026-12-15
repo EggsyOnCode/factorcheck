@@ -8,4 +8,11 @@ publish.workspace = true
 [dependencies]
 factorcheck-domain = { path = "../domain" }
 factorcheck-ports = { path = "../ports" }
+factorcheck-config = { path = "../config" }
 serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+factorcheck-testkit = { path = "../testkit" }
+ed25519-dalek = "2"
+sha2 = "0.10"
+proptest = "1"

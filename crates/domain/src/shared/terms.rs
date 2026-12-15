@@ -1,0 +1,113 @@
+//! Program terms, freshness and disclosure buckets (SRS 1.3, I2, FR-FIN-05, FR-FIN-06, FR-REC-06; D-01,
+//! D-06, D-10, D-11).
+
+use super::{BasisPoints, DomainError, EvidenceGrade, InvoiceStatus, Money};
+
+/// Evidence freshness limit in whole seconds, at least 1 (I2 default 24 h, D-03).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FreshnessLimit {
+    secs: u64,
+}
+
+impl FreshnessLimit {
+    /// Fails with `InvalidValue` for zero.
+    pub fn from_secs(_secs: u64) -> Result<FreshnessLimit, DomainError> {
+        todo!("L1a: I2")
+    }
+
+    /// Limit in seconds.
+    pub fn secs(&self) -> u64 {
+        self.secs
+    }
+}
+
+/// Program terms: configuration governing one program (SRS 1.3; NFR-13 keys). Loaded from
+/// `config/programs/*.yaml` by the composition root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramTerms {
+    eligible_statuses: Vec<InvoiceStatus>,
+    min_grade: EvidenceGrade,
+    advance_rate: BasisPoints,
+    concentration_limit: BasisPoints,
+    remittance_window_business_days: u32,
+    freshness: FreshnessLimit,
+    roll_forward_tolerance: Money,
+}
+
+impl ProgramTerms {
+    /// Validates: non-empty duplicate-free eligible set, window at least 1 business day (D-11).
+    /// `eligible_statuses` is stored sorted by declaration order (deterministic, NFR-02).
+    pub fn new(
+        _eligible_statuses: Vec<InvoiceStatus>,
+        _min_grade: EvidenceGrade,
+        _advance_rate: BasisPoints,
+        _concentration_limit: BasisPoints,
+        _remittance_window_business_days: u32,
+        _freshness: FreshnessLimit,
+        _roll_forward_tolerance: Money,
+    ) -> Result<ProgramTerms, DomainError> {
+        todo!("L2a: SRS 1.3 Program terms (D-06, D-11)")
+    }
+
+    /// Statuses in which an invoice may be funded (I2).
+    pub fn eligible_statuses(&self) -> &[InvoiceStatus] {
+        &self.eligible_statuses
+    }
+
+    /// Minimum evidence grade, default A (I2, D-22).
+    pub fn min_grade(&self) -> EvidenceGrade {
+        self.min_grade
+    }
+
+    /// Advance rate in basis points (FR-FIN-05).
+    pub fn advance_rate(&self) -> BasisPoints {
+        self.advance_rate
+    }
+
+    /// `concentration_limit.per_customer_bp` (FR-FIN-06, D-06).
+    pub fn concentration_limit(&self) -> BasisPoints {
+        self.concentration_limit
+    }
+
+    /// Business days from the customer paid date, end inclusive; default 5 (D-11).
+    pub fn remittance_window_business_days(&self) -> u32 {
+        self.remittance_window_business_days
+    }
+
+    /// Evidence freshness limit, default 24 h (I2).
+    pub fn freshness(&self) -> FreshnessLimit {
+        self.freshness
+    }
+
+    /// Roll-forward tolerance in minor units, default 0 (I10).
+    pub fn roll_forward_tolerance(&self) -> Money {
+        self.roll_forward_tolerance
+    }
+}
+
+/// Disclosed size of a breach: the index of a bucket of a bounded ratio (FR-REC-06, D-10). With the
+/// default bounds `[500, 2000, 5000]` the buckets are `[0,500]`, `(500,2000]`, `(2000,5000]`, `>5000` bp,
+/// indexes 0 to 3. The ratio is `breach * 10000 / base` rounded up (D-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RatioBucket {
+    index: u8,
+    upper_inclusive_bp: Option<u16>,
+}
+
+impl RatioBucket {
+    /// Classifies a ratio in basis points against the configured inclusive upper bounds
+    /// (`disclosure_buckets_bp`, strictly increasing, D-10). The last bucket has no upper bound.
+    pub fn classify(_ratio_bp: u128, _bounds_bp: &[u16]) -> Result<RatioBucket, DomainError> {
+        todo!("L3c: FR-REC-06 (D-01, D-10)")
+    }
+
+    /// Zero-based bucket index.
+    pub fn index(&self) -> u8 {
+        self.index
+    }
+
+    /// Inclusive upper bound in basis points; `None` for the open top bucket.
+    pub fn upper_inclusive_bp(&self) -> Option<u16> {
+        self.upper_inclusive_bp
+    }
+}

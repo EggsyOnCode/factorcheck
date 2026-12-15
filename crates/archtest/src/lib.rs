@@ -31,6 +31,8 @@ impl std::error::Error for Error {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rule {
     DomainAllowlist,
+    PortsAllowlist,
+    AppAllowlist,
     ContextIsolation,
     NoHashCollections,
     AppNoAdapters,
@@ -205,7 +207,9 @@ fn member_dir(root: &str, manifest_path: &str) -> Option<String> {
 // ---- layers ------------------------------------------------------------------------------------
 
 const DOMAIN: &str = "crates/domain";
+const PORTS: &str = "crates/ports";
 const APP: &str = "crates/app";
+const CONFIG: &str = "crates/config";
 const ENCLAVE: &str = "crates/enclave";
 const THRESHOLD: &str = "crates/voprf-threshold";
 const TESTKIT: &str = "crates/testkit";
@@ -214,13 +218,41 @@ fn is_adapter(dir: &str) -> bool {
     dir.starts_with("crates/adapters/")
 }
 
-const DOMAIN_NORMAL: &[&str] = &["sha2", "thiserror"];
+/// Direct normal-dependency allowlists (D-40, D-41, D-44, D-46). `*_WORKSPACE` lists workspace-relative
+/// directories; the other lists are external crate names. Anything else is a violation.
+const DOMAIN_NORMAL: &[&str] = &["sha2", "thiserror", "regex", "serde", "hmac"];
 const DOMAIN_DEV: &[&str] = &["proptest"];
-const THRESHOLD_ALLOWED: &[&str] = &["voprf", "curve25519-dalek", "sha2"];
-const ENCLAVE_WORKSPACE_ALLOWED: &[&str] = &[DOMAIN, THRESHOLD];
+const PORTS_WORKSPACE: &[&str] = &[DOMAIN];
+const PORTS_EXTERNAL: &[&str] = &["serde", "thiserror"];
+const APP_WORKSPACE: &[&str] = &[DOMAIN, PORTS, CONFIG];
+const APP_EXTERNAL: &[&str] = &["serde", "thiserror"];
+const ENCLAVE_WORKSPACE: &[&str] = &[DOMAIN, THRESHOLD];
+const ENCLAVE_EXTERNAL: &[&str] = &[
+    "sha2",
+    "serde",
+    "thiserror",
+    "ed25519-dalek",
+    "tlsn-core",
+    "curve25519-dalek",
+    "zeroize",
+    "rand_core",
+    "getrandom",
+    "aws-nitro-enclaves-nsm-api",
+    // SRS 6.3 rule 4: the vsock transport is the enclave's only I/O.
+    "vsock",
+    "tokio-vsock",
+];
+const THRESHOLD_ALLOWED: &[&str] = &[
+    "curve25519-dalek",
+    "sha2",
+    "voprf",
+    "subtle",
+    "zeroize",
+    "thiserror",
+];
 
-/// Networking crates the enclave must never reach over normal edges (SRS 6.3 rule 4). The vsock transport
-/// is not listed.
+/// Networking crates the enclave, domain and threshold crates must never reach over normal edges (SRS 6.3
+/// rule 4). The vsock transport and tokio are not listed.
 const NETWORKING: &[&str] = &[
     "reqwest",
     "hyper",
@@ -246,9 +278,24 @@ const NETWORKING: &[&str] = &[
     "tokio-tungstenite",
 ];
 
-/// Crypto crates that are not on the NFR-04 allowlist. Allowed: sha2, voprf, curve25519-dalek, ed25519-dalek,
-/// aws-nitro-enclaves-nsm-api, tlsn*, subtle, zeroize, rand. Adding one is a decision (D-34).
-const CRYPTO_DENIED: &[&str] = &[
+/// Registry of known crypto crates (NFR-04, D-41); `tlsn` and `alloy` also match their `-*` families.
+const KNOWN_CRYPTO: &[&str] = &[
+    // approved subset
+    "sha2",
+    "voprf",
+    "curve25519-dalek",
+    "ed25519-dalek",
+    "aws-nitro-enclaves-nsm-api",
+    "hmac",
+    "k256",
+    "sha3",
+    "rand_core",
+    "getrandom",
+    "zeroize",
+    "subtle",
+    "tlsn",
+    "alloy",
+    // not approved until a later decision
     "openssl",
     "openssl-sys",
     "ring",
@@ -256,13 +303,11 @@ const CRYPTO_DENIED: &[&str] = &[
     "md5",
     "md-5",
     "sha1",
-    "sha3",
     "blake2",
     "blake3",
     "aes",
     "aes-gcm",
     "chacha20poly1305",
-    "hmac",
     "hkdf",
     "pbkdf2",
     "argon2",
@@ -270,41 +315,87 @@ const CRYPTO_DENIED: &[&str] = &[
     "bcrypt",
     "p256",
     "p384",
-    "k256",
     "secp256k1",
     "x25519-dalek",
     "hpke",
+    "hpke-rs",
     "boring",
     "sodiumoxide",
     "orion",
     "rust-crypto",
 ];
 
-/// Checks SRS 6.3 rules 1 and 3 to 5 plus D-24, D-27 and NFR-04 on the dependency graph.
+/// Approved subset of [`KNOWN_CRYPTO`] for adapters, services and bin (D-41).
+const APPROVED_CRYPTO: &[&str] = &[
+    "sha2",
+    "voprf",
+    "curve25519-dalek",
+    "ed25519-dalek",
+    "aws-nitro-enclaves-nsm-api",
+    "hmac",
+    "k256",
+    "sha3",
+    "rand_core",
+    "getrandom",
+    "zeroize",
+    "subtle",
+    "tlsn",
+    "alloy",
+];
+
+/// `tlsn` and `alloy` stand for the whole `tlsn-*` / `alloy-*` families.
+fn family_match(list: &[&str], name: &str) -> bool {
+    list.iter().any(|e| {
+        name == *e || (matches!(*e, "tlsn" | "alloy") && name.starts_with(&format!("{e}-")))
+    })
+}
+
+fn is_known_crypto(name: &str) -> bool {
+    family_match(KNOWN_CRYPTO, name)
+}
+
+fn is_unapproved_crypto(name: &str) -> bool {
+    is_known_crypto(name) && !family_match(APPROVED_CRYPTO, name)
+}
+
+/// Checks SRS 6.3 rules 1 and 3 to 5 plus D-24, D-27, D-40 to D-46 and NFR-04 on the dependency graph.
 pub fn check_all(g: &Graph) -> Vec<Violation> {
     let mut out = BTreeSet::new();
     for (i, p) in g.pkgs.iter().enumerate() {
         let Some(dir) = p.dir.as_deref() else {
             continue;
         };
-        if dir == DOMAIN {
-            domain_rule(g, p, &mut out);
-        }
-        if dir == APP {
-            app_rule(g, i, &mut out);
-        }
-        if dir == ENCLAVE {
-            enclave_rule(g, i, &mut out);
-        }
-        if dir == THRESHOLD {
-            threshold_rule(g, p, &mut out);
+        match dir {
+            DOMAIN => domain_rule(g, i, &mut out),
+            PORTS => allowlist_rule(
+                g,
+                p,
+                Rule::PortsAllowlist,
+                PORTS_WORKSPACE,
+                PORTS_EXTERNAL,
+                &mut out,
+            ),
+            APP => {
+                allowlist_rule(
+                    g,
+                    p,
+                    Rule::AppAllowlist,
+                    APP_WORKSPACE,
+                    APP_EXTERNAL,
+                    &mut out,
+                );
+                app_rule(g, i, &mut out);
+            }
+            ENCLAVE => enclave_rule(g, i, &mut out),
+            THRESHOLD => threshold_rule(g, i, &mut out),
+            _ => {}
         }
         for &(to, kind) in &p.deps {
             let dep = &g.pkgs[to];
             if kind == Kind::Normal && dep.dir.as_deref() == Some(TESTKIT) {
                 out.insert(violation(Rule::TestkitDevOnly, &p.name, &dep.name));
             }
-            if CRYPTO_DENIED.contains(&dep.name.as_str()) {
+            if dep.dir.is_none() && is_unapproved_crypto(&dep.name) {
                 out.insert(violation(Rule::CryptoAllowlist, &p.name, &dep.name));
             }
         }
@@ -312,18 +403,26 @@ pub fn check_all(g: &Graph) -> Vec<Violation> {
     out.into_iter().collect()
 }
 
-fn domain_rule(g: &Graph, p: &Pkg, out: &mut BTreeSet<Violation>) {
+/// Strict direct normal-dependency allowlist: workspace crates by directory, external crates by name.
+fn allowlist_rule(
+    g: &Graph,
+    p: &Pkg,
+    rule: Rule,
+    workspace: &[&str],
+    external: &[&str],
+    out: &mut BTreeSet<Violation>,
+) {
     for &(to, kind) in &p.deps {
+        if kind != Kind::Normal {
+            continue;
+        }
         let dep = &g.pkgs[to];
-        let ok = match kind {
-            Kind::Normal => dep.dir.is_none() && DOMAIN_NORMAL.contains(&dep.name.as_str()),
-            Kind::Dev => {
-                dep.dir.as_deref() == Some(TESTKIT)
-                    || (dep.dir.is_none() && DOMAIN_DEV.contains(&dep.name.as_str()))
-            }
+        let ok = match dep.dir.as_deref() {
+            Some(d) => workspace.contains(&d),
+            None => external.contains(&dep.name.as_str()),
         };
         if !ok {
-            out.insert(violation(Rule::DomainAllowlist, &p.name, &dep.name));
+            out.insert(violation(rule, &p.name, &dep.name));
         }
     }
 }
@@ -342,6 +441,36 @@ fn reachable_normal(g: &Graph, start: usize) -> Vec<usize> {
         }
     }
     order
+}
+
+/// Transitive check: no networking crate and no unapproved crypto crate over normal edges.
+fn transitive_rule(g: &Graph, start: usize, rule: Rule, out: &mut BTreeSet<Violation>) {
+    for to in reachable_normal(g, start) {
+        let dep = &g.pkgs[to];
+        if dep.dir.is_none()
+            && (NETWORKING.contains(&dep.name.as_str()) || is_unapproved_crypto(&dep.name))
+        {
+            out.insert(violation(rule, &g.pkgs[start].name, &dep.name));
+        }
+    }
+}
+
+fn domain_rule(g: &Graph, i: usize, out: &mut BTreeSet<Violation>) {
+    let p = &g.pkgs[i];
+    for &(to, kind) in &p.deps {
+        let dep = &g.pkgs[to];
+        let ok = match kind {
+            Kind::Normal => dep.dir.is_none() && DOMAIN_NORMAL.contains(&dep.name.as_str()),
+            Kind::Dev => {
+                dep.dir.as_deref() == Some(TESTKIT)
+                    || (dep.dir.is_none() && DOMAIN_DEV.contains(&dep.name.as_str()))
+            }
+        };
+        if !ok {
+            out.insert(violation(Rule::DomainAllowlist, &p.name, &dep.name));
+        }
+    }
+    transitive_rule(g, i, Rule::DomainAllowlist, out);
 }
 
 fn app_rule(g: &Graph, app: usize, out: &mut BTreeSet<Violation>) {
@@ -364,26 +493,21 @@ fn enclave_rule(g: &Graph, enclave: usize, out: &mut BTreeSet<Violation>) {
     let p = &g.pkgs[enclave];
     for &(to, kind) in &p.deps {
         let dep = &g.pkgs[to];
-        let Some(dir) = dep.dir.as_deref() else {
-            continue;
-        };
-        let ok = match kind {
-            Kind::Normal => ENCLAVE_WORKSPACE_ALLOWED.contains(&dir),
-            Kind::Dev => dir == TESTKIT || ENCLAVE_WORKSPACE_ALLOWED.contains(&dir),
+        let ok = match (kind, dep.dir.as_deref()) {
+            (Kind::Normal, Some(d)) => ENCLAVE_WORKSPACE.contains(&d),
+            (Kind::Normal, None) => ENCLAVE_EXTERNAL.contains(&dep.name.as_str()),
+            (Kind::Dev, Some(d)) => d == TESTKIT || ENCLAVE_WORKSPACE.contains(&d),
+            (Kind::Dev, None) => true,
         };
         if !ok {
             out.insert(violation(Rule::EnclaveIsolation, &p.name, &dep.name));
         }
     }
-    for to in reachable_normal(g, enclave) {
-        let dep = &g.pkgs[to];
-        if NETWORKING.contains(&dep.name.as_str()) {
-            out.insert(violation(Rule::EnclaveIsolation, &p.name, &dep.name));
-        }
-    }
+    transitive_rule(g, enclave, Rule::EnclaveIsolation, out);
 }
 
-fn threshold_rule(g: &Graph, p: &Pkg, out: &mut BTreeSet<Violation>) {
+fn threshold_rule(g: &Graph, i: usize, out: &mut BTreeSet<Violation>) {
+    let p = &g.pkgs[i];
     for &(to, kind) in &p.deps {
         let dep = &g.pkgs[to];
         if kind == Kind::Normal
@@ -392,6 +516,7 @@ fn threshold_rule(g: &Graph, p: &Pkg, out: &mut BTreeSet<Violation>) {
             out.insert(violation(Rule::ThresholdMinimal, &p.name, &dep.name));
         }
     }
+    transitive_rule(g, i, Rule::ThresholdMinimal, out);
 }
 
 // ---- source rules --------------------------------------------------------------------------------

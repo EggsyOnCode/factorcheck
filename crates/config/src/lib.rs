@@ -56,7 +56,7 @@ pub struct ConcentrationLimit {
 impl Default for ConcentrationLimit {
     fn default() -> Self {
         Self {
-            per_customer_bp: 10_000,
+            per_customer_bp: 2_500,
         }
     }
 }

@@ -225,15 +225,52 @@ fn fr_zk_03_presentation_against_portal_under_a_different_ca_is_rejected() {
     // of the portal. The verifier trusts only the test CA (D-s3-l3b-9).
     let other = p_other();
     let out = verifier(core_mapping()).verify(&blob_of(&other.bytes), &ok_expectation());
-    assert!(
-        out.is_err(),
-        "a portal under an untrusted CA verified: {out:?}"
-    );
-    assert_ne!(
+    // Chain failures are mapped to ServerNameMismatch (D-s3-l3b-10); today the identity check is the one that
+    // rejects (D-s4-l4tidy-2), so pin the exact variant rather than "any error".
+    assert_eq!(
         out,
-        Err(VerifyError::NotarySignatureInvalid),
-        "the notary signature is valid; the rejection must come from the chain"
+        Err(VerifyError::ServerNameMismatch),
+        "a portal under an untrusted CA must be rejected as a server identity failure"
     );
+}
+
+#[test]
+fn fr_zk_03_wrong_ca_rejection_is_caused_by_the_chain_alone() {
+    // Same bytes, same expectation (right host, right notary key, fresh time), same mapping: the only thing
+    // that differs between the two verifiers is the root set. If the chain were not what rejects, the second
+    // verifier could not flip the outcome. Mutations that make the verifier accept any chain, or take its
+    // roots from anywhere but its own configuration (for example the prover's), break the first assertion.
+    let other = p_other();
+    let expect = ok_expectation();
+    let own = PresentationVerifier::new(core_mapping(), &env().ca_pem);
+    assert_eq!(
+        own.verify(&blob_of(&other.bytes), &expect),
+        Err(VerifyError::ServerNameMismatch)
+    );
+    let trusting = PresentationVerifier::new(core_mapping(), &other_env().ca_pem);
+    let out = trusting
+        .verify(&blob_of(&other.bytes), &expect)
+        .expect("only the chain differed");
+    assert_eq!(out.facts, inv_1001_facts());
+    // The host really matches in both cases: the same expectation also verifies the shared presentation.
+    assert!(own.verify(&blob_of(&p1().bytes), &expect).is_ok());
+}
+
+#[test]
+fn fr_zk_03_a_verifier_never_trusts_roots_it_was_not_given() {
+    // Constructing verifiers or provers with other CAs must not change what an existing verifier trusts
+    // (no process-wide root state, D-s3-l3b-9).
+    let other = p_other();
+    let expect = ok_expectation();
+    let own = PresentationVerifier::new(core_mapping(), &env().ca_pem);
+    let _trusting_other = PresentationVerifier::new(core_mapping(), &other_env().ca_pem);
+    let _generous_prover = factorcheck_zktls::Prover::new(factorcheck_zktls::ProverConfig {
+        notary_addr: env().notary_addr,
+        trusted_root_pem: format!("{}\n{}", env().ca_pem, other_env().ca_pem),
+    });
+    assert!(own.verify(&blob_of(&other.bytes), &expect).is_err());
+    let later = PresentationVerifier::new(core_mapping(), &env().ca_pem);
+    assert!(later.verify(&blob_of(&other.bytes), &expect).is_err());
 }
 
 #[test]

@@ -172,3 +172,11 @@ files:
     lane: s3-l3b
   - path: services/notary/src/lib.rs
     lane: s3-l3b
+  - path: crates/adapters/zktls/src/ed25519.rs
+    lane: s4-l4tidy
+  - path: crates/adapters/zktls/src/jsonpath.rs
+    lane: s4-l4tidy
+  - path: crates/adapters/zktls/src/presentation.rs
+    lane: s4-l4tidy
+  - path: services/notary/src/lib.rs
+    lane: s4-l4tidy

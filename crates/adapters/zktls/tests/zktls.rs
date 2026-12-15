@@ -24,5 +24,9 @@ mod fr_zk_04;
 mod fr_zk_05;
 #[path = "zktls/jsonpath.rs"]
 mod jsonpath;
+#[path = "zktls/l4tidy_forge.rs"]
+mod l4tidy_forge;
+#[path = "zktls/l4tidy_jsonpath.rs"]
+mod l4tidy_jsonpath;
 #[path = "zktls/mapping.rs"]
 mod mapping;

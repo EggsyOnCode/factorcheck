@@ -18,3 +18,9 @@ files:
     lane: s1-l1a
   - path: crates/adapters/normalization-yaml/src/lib.rs
     lane: s1-l1a
+  - path: crates/domain/src/receivables/mod.rs
+    lane: s1-l1b
+  - path: crates/domain/src/evidence/mod.rs
+    lane: s1-l1b
+  - path: crates/domain/src/shared/kinds.rs
+    lane: s1-l1b

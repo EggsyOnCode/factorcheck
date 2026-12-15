@@ -478,3 +478,17 @@ Decision: preimage = `EVENT_ID_DOMAIN` ASCII bytes, then a one-byte aggregate va
 
 ### D-s1-l1a-6: Supported date range and `trim` set  (PROVISIONAL)
 Decision: `Date` supports 0001-01-01 to 9999-12-31 (days -719 162 to 2 932 896); `from_days`, `from_ymd` and `Instant::date` outside it return `InvalidDate`. `trim` removes ASCII space, tab, CR, LF and FF (the set in `docs/wire/normalization-profile.md`); control characters cannot occur in raw input, so in practice only space matters.
+
+## D-s1-l1b-1: Invoice fact comparison basis  (PROVISIONAL)
+Context: D-02 compares a fact's grade and `captured_at` to "the stored" ones without saying which.
+Decision: a fact is compared with the invoice's snapshot grade (highest stored) and snapshot `captured_at` (newest stored). Lower grade: ignored. Equal grade: applies only if strictly newer. Higher grade: applies even if older. Ignored facts return `Ok(vec![])` and change nothing (evidence list, version, snapshot). Checks run in this order: ignore rule, then Rejected-terminal (`InvoiceRejected`), then regression. `apply_customer_fact` does not bump `version` (the repository bumps it on save, NFR-06).
+Consequences: tests in `crates/domain/tests/fr_inv_01_invoice_aggregate.rs`, `fr_inv_06_status_order.rs`.
+
+## D-s1-l1b-2: Credit fact and Credited status  (PROVISIONAL)
+Context: FR-INV-05 and D-02 do not say whether a `Credit` fact changes status.
+Decision: a `CustomerFact::Credit` adds to `credited`, records its evidence, raises `CustomerFactRecorded` with the unchanged status, and is never a regression. Status `Credited` arrives only via a `Status` fact. A Rejected invoice refuses a credit with `InvoiceRejected`.
+Consequences: `fr_inv_05_credit_note.rs`.
+
+## D-s1-l1b-3: Amounts, ApprovedUnpaid and evidence state edge cases  (PROVISIONAL)
+Decision: an `Amounts` fact with `None` leaves the known value. `approved_unpaid` is `approved - paid - credited` floored at zero, and zero when no approved amount is known; `at` does not change the result. A `Status` fact with `paid: Some` replaces the cumulative paid and `paid_date: Some` replaces the paid date. Evidence: `mark_stale` is `InvalidTransition` unless the record is Verified and strictly older than the limit (age equal to the limit is fresh); `state_at` leaves Pending, Rejected and stored Stale unchanged. `EvidenceRef::is_fresh` is true for a capture time in the future.
+Consequences: `fr_inv_01_invoice_aggregate.rs`, `fr_src_01_evidence_record.rs`.

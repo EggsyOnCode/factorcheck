@@ -1,6 +1,6 @@
 //! Evidence context: EvidenceRecord (SRS 3.1, 3.2, 5.2; FR-SRC-01, FR-SRC-02, FR-ZK-05; D-03, D-05).
 
-use crate::events::Event;
+use crate::events::{AggregateId, Event, EventPayload, EvidenceRejected, EvidenceVerified};
 use crate::shared::{
     DomainError, EvidenceGrade, EvidenceId, EvidenceMethod, EvidenceRef, EvidenceRejection,
     FreshnessLimit, Instant, ProofRef, SourceId, SourceType,
@@ -46,8 +46,16 @@ string_enum! {
 /// CustomerPortal or CustomerNetwork gives A; SignedMessage (signature already verified) over a
 /// customer-side source gives A; Unverified over a customer-side source gives B; SupplierSystem gives C;
 /// Bank and FactorBook give C. Adapters never set the grade.
-pub fn assign_grade(_method: EvidenceMethod, _source: SourceType) -> EvidenceGrade {
-    todo!("L1b: FR-SRC-02 (D-05)")
+pub fn assign_grade(method: EvidenceMethod, source: SourceType) -> EvidenceGrade {
+    match source {
+        SourceType::SupplierSystem | SourceType::Bank | SourceType::FactorBook => EvidenceGrade::C,
+        SourceType::CustomerPortal | SourceType::CustomerNetwork => match method {
+            EvidenceMethod::ZkTlsPresentation
+            | EvidenceMethod::EnclaveConnector
+            | EvidenceMethod::SignedMessage => EvidenceGrade::A,
+            EvidenceMethod::Unverified => EvidenceGrade::B,
+        },
+    }
 }
 
 /// EvidenceRecord aggregate (SRS 3.2, 5.2): source ID, method, grade, capture time and proof reference
@@ -68,14 +76,24 @@ pub struct EvidenceRecord {
 impl EvidenceRecord {
     /// Creates a Pending record; the grade comes from [`assign_grade`] (FR-SRC-02).
     pub fn ingest(
-        _id: EvidenceId,
-        _source_id: SourceId,
-        _source_type: SourceType,
-        _method: EvidenceMethod,
-        _captured_at: Instant,
-        _proof_ref: ProofRef,
+        id: EvidenceId,
+        source_id: SourceId,
+        source_type: SourceType,
+        method: EvidenceMethod,
+        captured_at: Instant,
+        proof_ref: ProofRef,
     ) -> EvidenceRecord {
-        todo!("L1b: FR-SRC-01, FR-SRC-02")
+        EvidenceRecord {
+            id,
+            source_id,
+            source_type,
+            method,
+            grade: assign_grade(method, source_type),
+            captured_at,
+            proof_ref,
+            state: EvidenceState::Pending,
+            version: 0,
+        }
     }
 
     /// Record identifier.
@@ -124,8 +142,12 @@ impl EvidenceRecord {
     }
 
     /// State at `now`: a Verified record older than `limit` reads as `Stale` (D-03, lazy).
-    pub fn state_at(&self, _now: Instant, _limit: FreshnessLimit) -> EvidenceState {
-        todo!("L1b: SRS 5.2 (D-03)")
+    pub fn state_at(&self, now: Instant, limit: FreshnessLimit) -> EvidenceState {
+        if self.state == EvidenceState::Verified && !self.evidence_ref().is_fresh(now, limit) {
+            EvidenceState::Stale
+        } else {
+            self.state
+        }
     }
 
     /// The summary other contexts use.
@@ -138,26 +160,53 @@ impl EvidenceRecord {
     }
 
     /// Pending to Verified; raises `EvidenceVerified`.
-    pub fn mark_verified(&mut self, _now: Instant) -> Result<Vec<Event>, EvidenceError> {
-        todo!("L1b: SRS 5.2")
+    pub fn mark_verified(&mut self, now: Instant) -> Result<Vec<Event>, EvidenceError> {
+        if self.state != EvidenceState::Pending {
+            return Err(EvidenceError::InvalidTransition);
+        }
+        self.state = EvidenceState::Verified;
+        Ok(vec![Event::new(
+            AggregateId::Evidence(self.id),
+            self.version,
+            now,
+            EventPayload::EvidenceVerified(EvidenceVerified {
+                evidence_id: self.id,
+                grade: self.grade,
+            }),
+        )])
     }
 
     /// Pending to Rejected; raises `EvidenceRejected` (D-05: an invalid signature is rejected, not
     /// downgraded).
     pub fn mark_rejected(
         &mut self,
-        _reason: EvidenceRejection,
-        _now: Instant,
+        reason: EvidenceRejection,
+        now: Instant,
     ) -> Result<Vec<Event>, EvidenceError> {
-        todo!("L1b: SRS 5.2 (D-05)")
+        if self.state != EvidenceState::Pending {
+            return Err(EvidenceError::InvalidTransition);
+        }
+        self.state = EvidenceState::Rejected;
+        Ok(vec![Event::new(
+            AggregateId::Evidence(self.id),
+            self.version,
+            now,
+            EventPayload::EvidenceRejected(EvidenceRejected {
+                evidence_id: self.id,
+                reason,
+            }),
+        )])
     }
 
     /// Verified to Stale when older than the limit; persisted by the scheduler tick (D-03).
-    pub fn mark_stale(
-        &mut self,
-        _now: Instant,
-        _limit: FreshnessLimit,
-    ) -> Result<(), EvidenceError> {
-        todo!("L1b: SRS 5.2 (D-03)")
+    pub fn mark_stale(&mut self, now: Instant, limit: FreshnessLimit) -> Result<(), EvidenceError> {
+        if self.state == EvidenceState::Verified
+            && self.state_at(now, limit) == EvidenceState::Stale
+        {
+            self.state = EvidenceState::Stale;
+            Ok(())
+        } else {
+            Err(EvidenceError::InvalidTransition)
+        }
     }
 }

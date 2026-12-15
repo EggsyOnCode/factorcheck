@@ -103,7 +103,15 @@ string_enum! {
 impl InvoiceStatus {
     /// Position in the D-02 order (`Unknown` 0 to `Paid` 5); `None` for `Rejected` and `Credited`.
     pub fn rank(self) -> Option<u8> {
-        todo!("L1b: FR-INV-06 (D-02)")
+        match self {
+            InvoiceStatus::Unknown => Some(0),
+            InvoiceStatus::Received => Some(1),
+            InvoiceStatus::Approved => Some(2),
+            InvoiceStatus::Scheduled => Some(3),
+            InvoiceStatus::PartiallyPaid => Some(4),
+            InvoiceStatus::Paid => Some(5),
+            InvoiceStatus::Rejected | InvoiceStatus::Credited => None,
+        }
     }
 
     /// Payment state derived from status (D-11, FR-REC-07): Paid and PartiallyPaid give

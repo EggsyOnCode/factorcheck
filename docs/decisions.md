@@ -869,3 +869,9 @@ Consequences: FR-ZK-01, FR-ZK-03, FR-ZK-04, FR-SRC-06; `services/notary`, `crate
 Context: tlsn's p256 and k256 enable the `ecdh` feature of `elliptic-curve`, which feature unification turns on for the `elliptic-curve` that `voprf` uses; `hkdf` then appears below `voprf-threshold` and `enclave`. No code of ours uses it, and `hkdf` is already accepted below the `hpke` edge (D-s3-l3chpke-1).
 Decision: `crates/archtest/src/lib.rs` `transitive_rule` accepts `hkdf` when it is reachable only through `hpke` or `elliptic-curve`; any other path to it stays a violation.
 Consequences: NFR-04; archtest.
+
+### D-s4-l4afix-1: Ingest idempotency hash stays count-based  (PROVISIONAL)
+Decision: the suspected second defect (hash over actor, program and record count only) is NOT a defect: D-s4-l4a-13 records it as deliberate, because raw proofs of a re-pull differ in capture time. It is left unchanged and no test pins a key-reuse error for equal-length batches. Residual gap against NFR-07 is reported, not fixed in this lane.
+
+### D-s4-l4afix-2: Shared-proof batch returns one id per record  (PROVISIONAL)
+Decision: records sharing one proof get the same evidence id; the returned vector keeps one entry per record (docs/api.md does not say otherwise). The evidence is stored once; every record's fact is applied; evidence stored by an earlier command is skipped entirely.

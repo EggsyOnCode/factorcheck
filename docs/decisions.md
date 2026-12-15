@@ -911,3 +911,31 @@ Consequences: FR-REC-01, FR-REC-09, I11, D-41, D-44, D-45.
 ### D-s4-l4node-9: node test fixtures  (PROVISIONAL)
 Decision: the tests share one notary and one TLS 1.2 mock portal per test binary, produce the real zkTLS evidence of INV-1001 once with the shipped `config/adapters/portal-a.yaml` and the same CA and notary key the node is configured with, and use an independently written `Signer` double for the factors (the `Signer` is injected by design, D-42). Nothing stands in for the real app, operators, voprf client, enclave, verifier or server. The hexadecimal request-signing client in `crates/node/tests/node/common/mod.rs` is written from `docs/api.md` section 2, not from `request_signing_message`.
 Consequences: all lane IDs.
+
+### D-s4-l4node-10: published share keys, dealer feature gate  (PROVISIONAL)
+Decision: `Node::derive_tag` takes each operator's published share key from the configured `KeyShare::public_key()` (the node knows all three shares), not from a network fetch; a requested epoch other than `operators.epoch` is `NodeError::TagDerivation`. The dev dealer sits behind the cargo feature `dev-dealer` (the node's own tests and `bin/factorcheck` tests enable it through a self dev-dependency) in addition to the runtime flag `core.features.dev_dealer`; without the feature, dealer shares are `DevDealerNotEnabled`. `factorcheck_operator::dealer::deal_2_of_3` already prints the test-only warning itself, so with the dealer the warning appears twice (once from the operator crate, once in `NodeRuntime::warnings`).
+Consequences: FR-REG-01, FR-REG-02, D-08.
+
+### D-s4-l4node-11: credentials_env is read by the library  (PROVISIONAL)
+Decision: `NodeRuntime` has no credentials field and the tests set the named variable in-process, so `Node::start` reads each source's `credentials_env` (a JSON array of `[header, value]` pairs) itself. Errors name the variable, never its value. This deviates from the text of D-s4-l4node-2 ("read by the binary").
+Consequences: FR-API-01, NFR-05.
+
+### D-s4-l4node-12: attestation verifier of the operators  (PROVISIONAL)
+Decision: the operators verify the enclave with `EnclaveAttestationVerifier` wrapped so that only simulated documents pass (`accept_simulated_enclave: true`, zero PCRs, and every Nitro document refused with `verify.attestation_chain_invalid`). The verifier needs an X.509 root to be constructed; the first certificate of the zkTLS trust roots file is used and never reaches a Nitro chain. A real Nitro root is a Stage 7 setting.
+Consequences: FR-REC-09, I11.
+
+### D-s4-l4node-13: routed evidence verifier  (PROVISIONAL)
+Decision: `App::verify_record` builds an `Expectation` with no host, no fields and no notary key, so the node wraps the `EvidenceVerifier` in a router that completes the expectation per `source_id` (host and disclosed field names from the adapter YAML, notary key from `zktls.notary_key`) and delegates to one `PresentationVerifier` per source built with the configured roots. A source without a route is `verify.server_name_mismatch`; a signed-message proof is `verify.malformed_proof` (D-5). The in-enclave verification uses the same router. Nothing is relaxed.
+Consequences: FR-ZK-01, FR-REC-03.
+
+### D-s4-l4node-14: operator key lookup and stores  (PROVISIONAL)
+Decision: the operators resolve a factor pseudonym key through a store-backed `ParticipantKeys` over the same in-memory store as the app: the program named by the intent first, then every program that has an offer (found by scanning the event store). Nonce cache, raw proof store, Prometheus metrics and the unconfigured anchor are in-memory implementations in `crates/node` (no production versions existed). The anchor publisher is `AnchorStatus::Unconfigured`: announced at startup, `latest` is `None` (204), `publish` is `port.unavailable`.
+Consequences: NFR-09, FR-REG-05, FR-REG-09.
+
+### D-s4-l4node-15: port.unavailable names the node in the binary  (PROVISIONAL)
+Decision: `AppError` carries no text, so `bin/factorcheck` rewrites the `message` of a `port.unavailable` error body to name the node address when `FACTORCHECK_NODE` is set. `FACTORCHECK_KEYRING` is a file path. The `crates/node` layer needs no archtest entry beyond the existing layout test (it stays green).
+Consequences: FR-API-02.
+
+### D-s4-l4node-16: server and idempotency hardening  (PROVISIONAL)
+Decision: `Server::start_with` accepts any handler so the operators reuse the same HTTP/1.1 listener; bodies over 1 MiB are 413, `Transfer-Encoding` is 400, each connection has a thread and a 30 s read timeout. The idempotency check in `Api::serve` is now atomic per (participant, key): a per-key slot is locked across lookup, execution and store, so 16 concurrent requests with one key have one effect (FR-API-01). This edits `crates/adapters/http/src/lib.rs` (lane L4b file) minimally.
+Consequences: FR-API-01, NFR-06.

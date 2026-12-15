@@ -15,9 +15,12 @@ factorcheck-cli = { path = "../../crates/adapters/cli" }
 factorcheck-clock = { path = "../../crates/adapters/clock" }
 factorcheck-domain = { path = "../../crates/domain" }
 factorcheck-ports = { path = "../../crates/ports" }
+factorcheck-node = { path = "../../crates/node" }
+serde_json = "1"
+rand_core = { version = "0.6", features = ["getrandom"] }
 
 [dev-dependencies]
-factorcheck-node = { path = "../../crates/node" }
+factorcheck-node = { path = "../../crates/node", features = ["dev-dealer"] }
 factorcheck-mock-portal = { path = "../../services/mock-portal" }
 factorcheck-domain = { path = "../../crates/domain" }
 factorcheck-app = { path = "../../crates/app" }

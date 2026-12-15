@@ -172,3 +172,29 @@ files:
     lane: s3-l3b
   - path: services/notary/src/lib.rs
     lane: s3-l3b
+  - path: crates/node/src/config.rs
+    lane: s4-l4node
+  - path: crates/node/src/error.rs
+    lane: s4-l4node
+  - path: crates/node/src/infra.rs
+    lane: s4-l4node
+  - path: crates/node/src/lib.rs
+    lane: s4-l4node
+  - path: crates/node/src/net.rs
+    lane: s4-l4node
+  - path: crates/node/src/node.rs
+    lane: s4-l4node
+  - path: crates/node/src/operators.rs
+    lane: s4-l4node
+  - path: crates/node/src/remote.rs
+    lane: s4-l4node
+  - path: crates/node/src/rng.rs
+    lane: s4-l4node
+  - path: crates/node/src/signer.rs
+    lane: s4-l4node
+  - path: crates/node/src/verify.rs
+    lane: s4-l4node
+  - path: crates/adapters/http/src/server.rs
+    lane: s4-l4node
+  - path: bin/factorcheck/src/main.rs
+    lane: s4-l4node

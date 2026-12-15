@@ -1,9 +1,5 @@
 //! Node composition (lane L4node, Stage 4): builds a running FactorCheck node from configuration.
 //!
-//! TEST-AUTHOR SCAFFOLD (D-s4-l4node-1): the shapes below are what the red tests compile against; every
-//! behavioural body is `todo!()`. The implementer replaces the bodies, may add modules, fields and private
-//! state, and may add dependencies, but keeps the public names and signatures used by `tests/`.
-//!
 //! One library entry point, [`Node::start`], wires the real application over memstore, membus and the taglog
 //! adapter, three real operator services over loopback HTTP, the voprf client, the simulated enclave with real
 //! HPKE, the zkTLS verifier and the source adapters, and serves the HTTP API on loopback. `bin/factorcheck`
@@ -12,10 +8,14 @@
 
 mod config;
 mod error;
+mod infra;
+mod net;
 mod node;
 mod operators;
 mod remote;
+mod rng;
 mod signer;
+mod verify;
 
 pub use config::NodeConfig;
 pub use error::NodeError;

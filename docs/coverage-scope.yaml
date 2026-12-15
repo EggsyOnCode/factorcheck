@@ -40,3 +40,5 @@ files:
     lane: s1-l1d
   - path: crates/adapters/src-factorbook/src/lib.rs
     lane: s1-l1d
+  - path: crates/voprf-threshold/src/lib.rs
+    lane: s2-l2c

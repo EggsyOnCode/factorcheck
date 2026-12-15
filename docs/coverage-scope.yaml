@@ -36,3 +36,7 @@ files:
     lane: s1-l1c
   - path: crates/adapters/src-ubl/src/xml.rs
     lane: s1-l1c
+  - path: crates/adapters/src-bank/src/lib.rs
+    lane: s1-l1d
+  - path: crates/adapters/src-factorbook/src/lib.rs
+    lane: s1-l1d

@@ -1,0 +1,4 @@
+# factorcheck-receivables schema_version=1
+customer_id,period_start,period_end,opening_minor,closing_minor
+E123456789,2026-01-01,2026-03-31,500000,430000
+D987654321,2026-01-01,2026-03-31,0,12000

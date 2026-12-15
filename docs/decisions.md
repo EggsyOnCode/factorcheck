@@ -479,31 +479,48 @@ Decision: preimage = `EVENT_ID_DOMAIN` ASCII bytes, then a one-byte aggregate va
 ### D-s1-l1a-6: Supported date range and `trim` set  (PROVISIONAL)
 Decision: `Date` supports 0001-01-01 to 9999-12-31 (days -719 162 to 2 932 896); `from_days`, `from_ymd` and `Instant::date` outside it return `InvalidDate`. `trim` removes ASCII space, tab, CR, LF and FF (the set in `docs/wire/normalization-profile.md`); control characters cannot occur in raw input, so in practice only space matters.
 
-## D-s1-l1b-1: Invoice fact comparison basis  (PROVISIONAL)
+### D-s1-l1b-1: Invoice fact comparison basis  (PROVISIONAL)
 Context: D-02 compares a fact's grade and `captured_at` to "the stored" ones without saying which.
 Decision: a fact is compared with the invoice's snapshot grade (highest stored) and snapshot `captured_at` (newest stored). Lower grade: ignored. Equal grade: applies only if strictly newer. Higher grade: applies even if older. Ignored facts return `Ok(vec![])` and change nothing (evidence list, version, snapshot). Checks run in this order: ignore rule, then Rejected-terminal (`InvoiceRejected`), then regression. `apply_customer_fact` does not bump `version` (the repository bumps it on save, NFR-06).
 Consequences: tests in `crates/domain/tests/fr_inv_01_invoice_aggregate.rs`, `fr_inv_06_status_order.rs`.
 
-## D-s1-l1b-2: Credit fact and Credited status  (PROVISIONAL)
+### D-s1-l1b-2: Credit fact and Credited status  (PROVISIONAL)
 Context: FR-INV-05 and D-02 do not say whether a `Credit` fact changes status.
 Decision: a `CustomerFact::Credit` adds to `credited`, records its evidence, raises `CustomerFactRecorded` with the unchanged status, and is never a regression. Status `Credited` arrives only via a `Status` fact. A Rejected invoice refuses a credit with `InvoiceRejected`.
 Consequences: `fr_inv_05_credit_note.rs`.
 
-## D-s1-l1b-3: Amounts, ApprovedUnpaid and evidence state edge cases  (PROVISIONAL)
+### D-s1-l1b-3: Amounts, ApprovedUnpaid and evidence state edge cases  (PROVISIONAL)
 Decision: an `Amounts` fact with `None` leaves the known value. `approved_unpaid` is `approved - paid - credited` floored at zero, and zero when no approved amount is known; `at` does not change the result. A `Status` fact with `paid: Some` replaces the cumulative paid and `paid_date: Some` replaces the paid date. Evidence: `mark_stale` is `InvalidTransition` unless the record is Verified and strictly older than the limit (age equal to the limit is fresh); `state_at` leaves Pending, Rejected and stored Stale unchanged. `EvidenceRef::is_fresh` is true for a capture time in the future.
 Consequences: `fr_inv_01_invoice_aggregate.rs`, `fr_src_01_evidence_record.rs`.
-## D-s1-l1c-1: cXML and UBL adapter construction and mapping  (PROVISIONAL, lane L1c)
+### D-s1-l1c-1: cXML and UBL adapter construction and mapping  (PROVISIONAL, lane L1c)
 Context: the frozen `SourceAdapter` port fixes `fetch` and `paid_status_reported` only; constructors, input shape and the PO source for status facts are open.
 Decision: `CxmlAdapter::new(CxmlConfig, Vec<Vec<u8>>)` and `UblAdapter::new(UblConfig, Vec<Vec<u8>>)` with `Config { source_id, customer, captured_at }` (no clock reads; customer comes from config, not from the documents). `fetch` parses the given documents in order; `FetchScope.references` filters by raw invoice ref, `FetchScope.customer` that differs from config yields no records, `since` is ignored. Evidence draft: `CustomerNetwork`, `Unverified` (grade stays with the domain, FR-SRC-02), `proof_ref` = SHA-256 of `raw`, `raw` = the whole document. `paid_status_reported`: false for cXML (D-47), true for UBL.
 Consequences: tests in `crates/adapters/src-cxml/tests` and `src-ubl/tests`.
 
-## D-s1-l1c-2: Status facts take their PO number from the invoice documents of the same batch  (PROVISIONAL, lane L1c)
+### D-s1-l1c-2: Status facts take their PO number from the invoice documents of the same batch  (PROVISIONAL, lane L1c)
 Context: `StatusFact.po_no` is mandatory but cXML StatusUpdateRequest and Peppol ApplicationResponse carry no PO number.
 Decision: the adapter joins the PO by exact raw invoice id against Invoice documents (InvoiceDetailRequest or UBL Invoice) in the same fetch. No matching invoice: `RejectedField{po_no}`. Same id with different POs: `AmbiguousField{po_no}`. No guessing (FR-SRC-10).
 Consequences: callers pass invoice and status documents together.
 
-## D-s1-l1c-3: cXML and UBL field paths and error mapping  (PROVISIONAL, lane L1c)
+### D-s1-l1c-3: cXML and UBL field paths and error mapping  (PROVISIONAL, lane L1c)
 Decision: cXML invoice ref = `InvoiceDetailRequestHeader@invoiceID`, PO = `InvoiceDetailOrderInfo/OrderReference@orderID`, original amount = `InvoiceDetailSummary/GrossAmount/Money`, invoice date = date part of `@invoiceDate` (no timezone conversion), due date none; status = `InvoiceStatus@type` in {approved, paid, rejected} (other values `UnmappedStatus`), ref = `InvoiceStatus/InvoiceIDInfo@invoiceID`, paid amount = `PartialAmount/Money`, paid date = `PaymentInformation@paymentDate`. UBL invoice: `cbc:ID`, `cac:OrderReference/cbc:ID`, `cac:LegalMonetaryTotal/cbc:PayableAmount`, `cbc:IssueDate`, `cbc:DueDate`; credit note: credited ref = `cac:BillingReference/cac:InvoiceDocumentReference/cbc:ID`, amount = PayableAmount, date = IssueDate; ApplicationResponse: `cac:DocumentResponse/cac:Response/cbc:ResponseCode` (exact match, case sensitive) and `cac:DocumentReference/cbc:ID`; PD gives no paid amount or date. Missing element or wrong root or non-UBL namespace: `Malformed`; more than one candidate: `AmbiguousField`; non-USD currency, bad date or amount text: `RejectedField`; more than 2 decimals: `TooManyDecimals`; field names are the fact field names (`customer_invoice_ref`, `po_no`, `original_amount`, `amount`, `invoice_date`, `due_date`, `credit_date`, `paid_amount`, `paid_date`, `currency`, `response_code`). A DOCTYPE with an external SYSTEM id is accepted and never fetched; an internal subset with ENTITY declarations is `Malformed`.
 
-## D-s1-l1c-4: Implementation choices of the cXML and UBL adapters  (PROVISIONAL, lane L1c)
+### D-s1-l1c-4: Implementation choices of the cXML and UBL adapters  (PROVISIONAL, lane L1c)
 Element text is used exactly as written (amounts, dates, ids and response codes are not trimmed), so a code of `" AP"` is `UnknownPeppolCode` and a padded amount is `RejectedField`. cXML payment fields (`PartialAmount`, `PaymentInformation@paymentDate`) are read only for `type="paid"`. A `PaymentInformation` without `paymentDate`, or a `Money` without its currency attribute, is `Malformed`. A `Request` that is empty or holds an element other than `InvoiceDetailRequest` or `StatusUpdateRequest` is `Malformed`. XML nesting deeper than 64 levels is `Malformed`. A PO conflict between invoice documents is reported only when a status or credit joins on that invoice id. The small XML tree and field parsers are duplicated in both adapter crates (`xml.rs`, `fields.rs`) because a shared crate lies outside the lane's owned paths; the two copies differ only in namespace matching and the amount attribute name (`currency` for cXML, `currencyID` for UBL).
+
+
+### D-s1-l1d-1: Mock bank export format  (PROVISIONAL)
+Context: FR-SRC-08 asks for bank inflow and outflow records; no export format is specified anywhere.
+Decision: CSV with banner `# factorcheck-bank schema_version=1` and columns `date, amount_minor, direction (in|out), counterparty_hash (SHA-256 hex), reference`, defined in `docs/wire/bank.md`. The mock bank (later lane) produces it. Consequences: FR-SRC-08; lane L1d.
+
+### D-s1-l1d-2: Evidence shape and paid_status_reported for bank and factor-book  (PROVISIONAL)
+Decision: records from both adapters carry source type `Bank` or `FactorBook`, method `Unverified` (neither is a signed or notarized message; grade C by D-05), `captured_at` as given to the adapter, `proof_ref` = SHA-256 of `raw` (FR-ZK-05), `raw` = the exact data line (CSV) or the compact JSON of the row object (JSON). `paid_status_reported()` is false for both (they report no invoice status, so `NotPaid` becomes `Unknown`, D-47). Consequences: FR-SRC-01, FR-SRC-02, D-47.
+
+### D-s1-l1d-3: Adapter construction and scope  (PROVISIONAL)
+Decision: adapters are constructed from the export bytes (`BankAdapter::new(source_id, captured_at, bytes)`, `FactorBookAdapter::from_csv` / `from_json`) and `fetch` ignores `FetchScope` filters (customer, references, since): a file export has no such axes. Free `parse_*` functions expose the same parsing. Consequences: lane L1d.
+
+### D-s1-l1d-4: Factor-book adapter API  (PROVISIONAL)
+Decision: `parse_factor_book_csv`, `parse_receivables_csv`, `parse_factor_book_json` (rows, then receivables) return `Vec<SourceRecord>`; facts are `FactorBookRow` and `Receivables` (D-49.21). In JSON an absent receipt is omitted (null is malformed, `docs/wire/encoding.md`). Consequences: FR-SRC-09; lane L1d.
+
+### D-s1-l1d-5: Error mapping for FR-SRC-10  (PROVISIONAL)
+Decision: structural problems and unparsable values are `Malformed`; version != 1 is `UnsupportedSchemaVersion`; an unknown column or key, a negative amount, a half-filled receipt (the empty field is named), a period ending before it starts, and a bank direction other than in/out are `RejectedField` with the schema field name only. One bad row fails the whole export. No business rule is applied. Consequences: FR-SRC-10; lane L1d.

@@ -42,3 +42,5 @@ files:
     lane: s1-l1d
   - path: crates/voprf-threshold/src/lib.rs
     lane: s2-l2c
+  - path: crates/adapters/voprf-client/src/lib.rs
+    lane: s2-l2c

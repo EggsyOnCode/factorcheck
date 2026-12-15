@@ -6,6 +6,7 @@
 mod common;
 mod fr_rec_01_sealed_inputs;
 mod fr_rec_03_in_enclave_verification;
+mod fr_rec_03_proven_facts;
 mod fr_rec_04_tag_join;
 mod fr_rec_06_hpke_engine;
 mod fr_rec_06_outputs;

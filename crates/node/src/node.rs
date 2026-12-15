@@ -18,8 +18,8 @@ use factorcheck_app::{App, AppDeps, LogSink, Scheduler};
 use factorcheck_config::Grade;
 use factorcheck_domain::reconciliation::{Alert, RunParams};
 use factorcheck_domain::shared::{
-    BasisPoints, CustomerId, Ed25519PublicKey, EvidenceGrade, FreshnessLimit, InvoiceKey, KeyEpoch,
-    Money, ParticipantId, ProgramId, Tag,
+    BasisPoints, CustomerId, Ed25519PublicKey, EvidenceGrade, FreshnessLimit, Instant, InvoiceKey,
+    KeyEpoch, Money, Nonce, ParticipantId, ProgramId, RunId, SourceType, Tag,
 };
 use factorcheck_enclave::{derive_keypair, Engine, EngineConfig, HpkeOpener, HpkeSealer, Parts};
 use factorcheck_http::{Api, HttpResponse, Server};
@@ -27,14 +27,16 @@ use factorcheck_membus::MemBus;
 use factorcheck_memstore::MemStore;
 use factorcheck_operator::{http::handle, KeyShare, Operator, OperatorConfig};
 use factorcheck_ports::{
-    AppError, Clock, FetchScope, IntentToken, OperatorIndex, OprfOperator, ReconciliationEnclave,
-    SharePublicKey, Signer, SourceAdapter, SourceError, SourceRecord, TagLogStore,
+    AppError, AttestationDoc, Clock, EnclaveIntentToken, FetchScope, IntentToken, OperatorIndex,
+    OprfOperator, PortError, ReconciliationEnclave, SealedInput, SharePublicKey, SignedRunOutput,
+    Signer, SourceAdapter, SourceError, SourceRecord, TagLogStore,
 };
 use factorcheck_simenclave::SimEnclave;
 use factorcheck_src_portal::{PortalAdapter, PortalConfig, PortalRuntime};
 use factorcheck_taglog::MemTagLog;
 use factorcheck_voprf_client::{derive_tag, Intent, OperatorEndpoint, TagError};
 use factorcheck_zktls::PresentationVerifier;
+use rand_core::RngCore;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::net::SocketAddr;
@@ -243,6 +245,8 @@ fn sources(
                 verifier: PresentationVerifier::new(portal.fact_mapping(customer, currency), roots),
                 host: portal.host.clone(),
                 fields: portal.fields.keys().cloned().collect(),
+                source_type: SourceType::CustomerPortal,
+                paid_status_reported: portal.paid_status_reported,
             },
         );
         sources.insert(
@@ -449,6 +453,7 @@ impl Node {
                     verifier: a.verifier.clone(),
                     clock: clock_ref.clone(),
                     freshness,
+                    profiles: a.profiles.clone(),
                 },
                 proxy: HttpProxy {
                     operators: a.operator_addrs.map(HttpOperator::new),
@@ -457,8 +462,8 @@ impl Node {
                 rng: SeededRng::new(&a.rng_seed, "enclave-engine"),
             },
         );
-        let enclave = Arc::new(SimEnclave::new(engine));
-        let document = enclave
+        let sim = Arc::new(SimEnclave::new(engine));
+        let document = sim
             .attestation()
             .map_err(|_| NodeError::SimulatedEnclaveNotAccepted)?;
         let _ = attestation.set(document);
@@ -474,7 +479,13 @@ impl Node {
             logs: a.logs,
             verifier: a.verifier,
             proofs: Arc::new(MemProofs::default()),
-            enclave,
+            enclave: Arc::new(IntentIssuing {
+                inner: sim,
+                clock: clock_ref.clone(),
+                rng: Mutex::new(SeededRng::new(&a.rng_seed, "run-intent")),
+                declared_invoices: config.core().rate_limit.max_requests,
+                expiry_secs: config.core().intent_expiry_secs,
+            }),
             alert_sink: Arc::new(sink.clone()),
             publisher: Arc::new(MemBus::new()),
             anchor: Arc::new(UnconfiguredAnchor),
@@ -698,5 +709,59 @@ impl Parts2 {
             dev_dealer: self.dev_dealer,
             ticker: self.ticker,
         }
+    }
+}
+
+/// Safety margin under the operators' maximum intent expiry (D-s4-l4nodetests-1).
+const INTENT_EXPIRY_MARGIN_SECS: u64 = 5;
+
+/// Decorates the enclave handed to the application: `compute` first has the enclave issue its run intent
+/// (D-43, FR-REC-04), because the engine refuses to compute without one (D-s4-l4nodetests-1).
+struct IntentIssuing<E> {
+    inner: Arc<E>,
+    clock: ClockRef,
+    rng: Mutex<SeededRng>,
+    declared_invoices: u32,
+    expiry_secs: u64,
+}
+
+impl<E: ReconciliationEnclave> ReconciliationEnclave for IntentIssuing<E> {
+    fn attestation(&self) -> Result<AttestationDoc, PortError> {
+        self.inner.attestation()
+    }
+
+    fn submit(&self, run: RunId, input: SealedInput) -> Result<(), PortError> {
+        self.inner.submit(run, input)
+    }
+
+    fn run_intent(
+        &self,
+        run: RunId,
+        declared_invoices: u32,
+        expiry: Instant,
+        nonce: Nonce,
+    ) -> Result<EnclaveIntentToken, PortError> {
+        self.inner.run_intent(run, declared_invoices, expiry, nonce)
+    }
+
+    fn compute(&self, run: RunId) -> Result<SignedRunOutput, PortError> {
+        let ahead = self
+            .expiry_secs
+            .saturating_sub(INTENT_EXPIRY_MARGIN_SECS)
+            .max(1);
+        let expiry = self
+            .clock
+            .now()
+            .checked_add_millis(ahead.saturating_mul(1000))
+            .map_err(|_| PortError::Internal)?;
+        let mut bytes = [0u8; 16];
+        locked(&self.rng).fill_bytes(&mut bytes);
+        self.inner.run_intent(
+            run,
+            self.declared_invoices,
+            expiry,
+            Nonce::from_bytes(bytes),
+        )?;
+        self.inner.compute(run)
     }
 }

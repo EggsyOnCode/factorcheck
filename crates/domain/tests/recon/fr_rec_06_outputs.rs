@@ -70,15 +70,9 @@ fn fr_rec_06_outputs_mirror_run_program_and_period() {
 fn fr_rec_09_the_simulated_flag_is_copied_to_every_output() {
     let (s, factors) = over_advance_case();
     for simulated in [false, true] {
-        let out = evaluate(
-            &FakeVerifier::default(),
-            &params(),
-            &tags(2),
-            &s,
-            &factors,
-            simulated,
-        )
-        .expect("evaluate");
+        let (verifier, s) = honest(&s);
+        let out =
+            evaluate(&verifier, &params(), &tags(2), &s, &factors, simulated).expect("evaluate");
         assert_eq!(out.len(), 3);
         for o in &out {
             assert_eq!(o.simulated, simulated, "{:?}", o.recipient);

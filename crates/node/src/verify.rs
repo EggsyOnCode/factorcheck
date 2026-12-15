@@ -4,16 +4,20 @@
 use crate::infra::ClockRef;
 use crate::operators::HttpOperator;
 use factorcheck_domain::evidence::assign_grade;
-use factorcheck_domain::reconciliation::{EvidenceItem, EvidenceVerification, ReconciliationError};
+use factorcheck_domain::receivables::{derive_invoice_key, NormalizationProfile};
+use factorcheck_domain::reconciliation::{
+    EvidenceItem, EvidenceVerification, ReconciliationError, VerifiedEvidence, VerifiedStatus,
+};
 use factorcheck_domain::shared::{
-    Ed25519PublicKey, EvidenceGrade, EvidenceMethod, FreshnessLimit, Instant, KeyEpoch,
+    CustomerId, Ed25519PublicKey, EvidenceMethod, FreshnessLimit, Instant, InvoiceKey, KeyEpoch,
+    SourceType,
 };
 use factorcheck_enclave::{OperatorProxy, ProxyError, RunIntent};
 use factorcheck_enclave_host::attestation::{
     EnclaveAttestationVerifier, Pcrs, TrustedRoot, VerifierConfig,
 };
 use factorcheck_ports::{
-    AttestationDoc, AttestationKind, AttestationVerifier, BlindedElement, Clock,
+    AttestationDoc, AttestationKind, AttestationVerifier, BlindedElement, CanonicalFact, Clock,
     EnclaveIntentToken, EvidenceVerifier, Expectation, OprfOperator, PortError, ProofBlob,
     VerifiedAttestation, VerifiedFacts, VerifyError,
 };
@@ -28,6 +32,11 @@ pub(crate) struct Route {
     pub verifier: PresentationVerifier,
     pub host: String,
     pub fields: Vec<String>,
+    /// The source type of this source, from configuration (D-s4-l4enclavefacts-3): a claim of another type
+    /// is rejected, and the grade is derived from this one.
+    pub source_type: SourceType,
+    /// Whether the source reports payment at all (D-47), from the adapter configuration.
+    pub paid_status_reported: bool,
 }
 
 /// An `EvidenceVerifier` that completes the `Expectation` per source (D-s4-l4node-5): the host, the field
@@ -52,6 +61,9 @@ impl EvidenceVerifier for RoutedVerifier {
             .routes
             .get(expect.source_id.as_str())
             .ok_or(VerifyError::ServerNameMismatch)?;
+        if expect.source_type != route.source_type {
+            return Err(VerifyError::ServerNameMismatch);
+        }
         let completed = Expectation {
             expected_host: Some(route.host.clone()),
             expected_fields: route.fields.clone(),
@@ -63,14 +75,41 @@ impl EvidenceVerifier for RoutedVerifier {
 }
 
 /// In-enclave evidence verification with the same verifier and roots as the application (FR-REC-03, D-44).
+/// It returns the facts the proof established, not only a grade (D-s4-l4enclavefacts-1).
 pub(crate) struct EnclaveVerification {
     pub verifier: Arc<RoutedVerifier>,
     pub clock: ClockRef,
     pub freshness: FreshnessLimit,
+    /// Normalization profiles as at ingest, for the invoice key derivation.
+    pub profiles: BTreeMap<CustomerId, NormalizationProfile>,
+}
+
+impl EnclaveVerification {
+    fn key_of(
+        &self,
+        customer: &CustomerId,
+        po: &factorcheck_domain::shared::PoNumber,
+        reference: &factorcheck_domain::shared::CustomerInvoiceRef,
+    ) -> Result<InvoiceKey, ReconciliationError> {
+        let profile = self
+            .profiles
+            .get(customer)
+            .ok_or(ReconciliationError::InvalidInput)?;
+        let invalid = |_| ReconciliationError::InvalidInput;
+        Ok(derive_invoice_key(
+            customer,
+            &profile.normalize_po(po).map_err(invalid)?,
+            &profile.normalize_ref(reference).map_err(invalid)?,
+        ))
+    }
 }
 
 impl EvidenceVerification for EnclaveVerification {
-    fn verified_grade(&self, item: &EvidenceItem) -> Result<EvidenceGrade, ReconciliationError> {
+    fn verified_evidence(
+        &self,
+        item: &EvidenceItem,
+    ) -> Result<VerifiedEvidence, ReconciliationError> {
+        let invalid = |_| ReconciliationError::InvalidInput;
         let proof = ProofBlob {
             method: item.method,
             bytes: item.proof.as_slice().to_vec(),
@@ -85,10 +124,51 @@ impl EvidenceVerification for EnclaveVerification {
             now: self.clock.now(),
             freshness: self.freshness,
         };
-        self.verifier
-            .verify(&proof, &expect)
-            .map(|_| assign_grade(item.method, item.source_type))
-            .map_err(|_| ReconciliationError::InvalidInput)
+        let facts = self.verifier.verify(&proof, &expect).map_err(invalid)?;
+        let route = self
+            .verifier
+            .routes
+            .get(item.source_id.as_str())
+            .ok_or(ReconciliationError::InvalidInput)?;
+        let mut identity: Option<(CustomerId, InvoiceKey)> = None;
+        let mut approved = None;
+        let mut status = None;
+        for fact in &facts.facts {
+            let (customer, po, reference) = match fact {
+                CanonicalFact::Invoice(f) => (&f.customer, &f.po_no, &f.customer_invoice_ref),
+                CanonicalFact::Status(f) => (&f.customer, &f.po_no, &f.customer_invoice_ref),
+                _ => continue,
+            };
+            let key = (*customer, self.key_of(customer, po, reference)?);
+            if identity.is_some_and(|known| known != key) {
+                return Err(ReconciliationError::InvalidInput);
+            }
+            identity = Some(key);
+            let duplicate = match fact {
+                CanonicalFact::Invoice(f) => approved.replace(f.approved_amount).is_some(),
+                CanonicalFact::Status(f) => status
+                    .replace(VerifiedStatus {
+                        status: f.status,
+                        paid: f.paid_amount,
+                        paid_date: f.paid_date,
+                    })
+                    .is_some(),
+                _ => false,
+            };
+            if duplicate {
+                return Err(ReconciliationError::InvalidInput);
+            }
+        }
+        let (customer, invoice_key) = identity.ok_or(ReconciliationError::InvalidInput)?;
+        Ok(VerifiedEvidence {
+            grade: assign_grade(item.method, route.source_type),
+            captured_at: facts.captured_at,
+            customer,
+            invoice_key,
+            paid_status_reported: route.paid_status_reported,
+            approved: approved.flatten(),
+            status,
+        })
     }
 }
 

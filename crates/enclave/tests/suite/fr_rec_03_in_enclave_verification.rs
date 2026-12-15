@@ -22,7 +22,7 @@ fn fr_rec_03_every_evidence_proof_goes_through_the_engines_verifier() {
     w.engine.compute(run_id()).expect("compute");
     let calls = w.verifier.calls.borrow();
     assert!(!calls.is_empty());
-    assert!(calls.iter().all(|c| c.as_slice() == b"A"), "{calls:?}");
+    assert!(calls.iter().all(|c| c.starts_with(b"A:")), "{calls:?}");
     assert!(calls.len() >= 2, "both invoices carry a proof: {calls:?}");
 }
 
@@ -47,7 +47,9 @@ fn fr_rec_03_below_minimum_grade_evidence_is_ignored() {
     let mut s = scenario(&rig);
     for c in &mut s.supplier.customers {
         for inv in &mut c.invoices {
-            inv.evidence = vec![evidence(b"C", true)];
+            let n = inv.invoice_key.as_bytes()[0];
+            let approved = inv.approved.map_or(0, |m| m.minor());
+            inv.evidence = vec![evidence(&proof(b'C', n, n, approved), true)];
         }
         c.closing_receivable = usd(0);
     }

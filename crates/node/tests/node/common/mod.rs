@@ -524,6 +524,9 @@ pub struct Opts {
     pub seed: u8,
     /// Extra YAML lines appended at the top level.
     pub extra: String,
+    /// Directory of adapter YAML files; `None` uses the shipped `config/adapters` (lane l4nodetests: lets a test
+    /// give the verifier another host or another field map than the evidence was made with).
+    pub adapters_dir: Option<PathBuf>,
 }
 
 impl Opts {
@@ -537,6 +540,7 @@ impl Opts {
             notary_key: Some(hex(env().notary_key.as_bytes())),
             seed: 1,
             extra: String::new(),
+            adapters_dir: None,
         }
     }
 }
@@ -583,7 +587,10 @@ pub fn config_yaml(opts: &Opts, dir: &Path) -> String {
     ));
     y.push_str(&format!(
         "adapters_dir: {}\nnormalization_dir: {}\n",
-        repo_root().join("config/adapters").display(),
+        opts.adapters_dir
+            .clone()
+            .unwrap_or_else(|| repo_root().join("config/adapters"))
+            .display(),
         repo_root().join("config/normalization").display()
     ));
     y.push_str("zktls:\n");

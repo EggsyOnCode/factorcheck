@@ -939,3 +939,9 @@ Consequences: FR-API-02.
 ### D-s4-l4node-16: server and idempotency hardening  (PROVISIONAL)
 Decision: `Server::start_with` accepts any handler so the operators reuse the same HTTP/1.1 listener; bodies over 1 MiB are 413, `Transfer-Encoding` is 400, each connection has a thread and a 30 s read timeout. The idempotency check in `Api::serve` is now atomic per (participant, key): a per-key slot is locked across lookup, execution and store, so 16 concurrent requests with one key have one effect (FR-API-01). This edits `crates/adapters/http/src/lib.rs` (lane L4b file) minimally.
 Consequences: FR-API-01, NFR-06.
+
+### D-s4-l4afix-1: Ingest idempotency hash stays count-based  (PROVISIONAL)
+Decision: the suspected second defect (hash over actor, program and record count only) is NOT a defect: D-s4-l4a-13 records it as deliberate, because raw proofs of a re-pull differ in capture time. It is left unchanged and no test pins a key-reuse error for equal-length batches. Residual gap against NFR-07 is reported, not fixed in this lane.
+
+### D-s4-l4afix-2: Shared-proof batch returns one id per record  (PROVISIONAL)
+Decision: records sharing one proof get the same evidence id; the returned vector keeps one entry per record (docs/api.md does not say otherwise). The evidence is stored once; every record's fact is applied; evidence stored by an earlier command is skipped entirely.

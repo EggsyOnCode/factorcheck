@@ -42,13 +42,23 @@ impl Participant {
     /// signatures use a separate per-program pseudonym key held in `Program` membership (D-49.17, D-07, D-12). `anchor_address` is the
     /// secp256k1 anchor-signing address of an operator (D-09).
     pub fn register(
-        _id: ParticipantId,
-        _role: ParticipantRole,
-        _label: &str,
-        _signing_key: Ed25519PublicKey,
-        _anchor_address: Option<[u8; 20]>,
+        id: ParticipantId,
+        role: ParticipantRole,
+        label: &str,
+        signing_key: Ed25519PublicKey,
+        anchor_address: Option<[u8; 20]>,
     ) -> Result<Participant, ParticipantsError> {
-        todo!("L2a: FR-API-01, NFR-09")
+        if (role == ParticipantRole::Operator) != anchor_address.is_some() {
+            return Err(ParticipantsError::AnchorAddressRoleMismatch);
+        }
+        Ok(Participant {
+            id,
+            role,
+            label: label.to_string(),
+            signing_key,
+            anchor_address,
+            version: 0,
+        })
     }
 
     /// Participant identifier.

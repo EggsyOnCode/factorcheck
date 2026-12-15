@@ -698,3 +698,53 @@ Consequences: `crates/archtest/src/lib.rs` `HPKE_OWN_DEPS`.
 Context: zkTLS uses TLSNotary v0.1.0-beta.1, whose mpz crates require rustc 1.95. D-35 pinned 1.90.0.
 Decision: `rust-toolchain.toml` pins channel `1.95.0` (stable; amends D-35), workspace `rust-version = "1.95"`, CI sets `RUSTUP_TOOLCHAIN: 1.95.0`. Stays on stable, so D-50 (the AVX-512 backend needs nightly) still holds and the D-50 guard still rejects nightly. cargo-deny stays at 0.21.0.
 Consequences: NFR-04, NFR-15, D-35, D-50.
+
+### D-s4-l4a-1: Test-author scaffolds for App, AppDeps, MemStore, MemBus  (PROVISIONAL)
+Decision: following the taglog precedent (D-s2-l2b-1), the test author commits `todo!()` scaffolds of `App<U>`, `AppDeps`, `MemStore`, `MemBus` and the `LogSink` port so the tests compile. The implementer may restructure internals but keeps the public names `App`, `AppDeps`, `App::new(uow, deps, config)`, `MemStore::new`, `MemBus::new`, `MemBus::subscribe`.
+Consequences: `crates/app/src/app.rs`, `crates/adapters/memstore/src/lib.rs`, `crates/adapters/membus/src/lib.rs`.
+
+### D-s4-l4a-2: Adapters reach the app tests only through testkit; per-factor signers  (PROVISIONAL)
+Decision: archtest forbids any app edge to `crates/adapters/*`, dev-dependencies included, so app tests use memstore, membus and taglog through `factorcheck-testkit` re-exports. This edits `crates/testkit` (not owned by L4a): three normal dependencies and three `pub use` lines. `AppDeps.signers` is `BTreeMap<ParticipantId, Arc<dyn Signer>>`; every dyn dependency is `Send + Sync`.
+Consequences: `crates/testkit/Cargo.toml`, `crates/testkit/src/lib.rs`.
+
+### D-s4-l4a-3: Normalization profiles in AppDeps; offer and evidence behaviours  (PROVISIONAL)
+Decision: `AppDeps.profiles` maps a customer to its `NormalizationProfile`, used to derive invoice keys at ingest. An offer whose advance exceeds face times the rate returns `Financing(AdvanceExceedsRate)` and stores no purchase. A draft `proof_ref` that is not the content hash gives `InvalidRequest` and stores nothing. A failed verification at offer rejects the purchase with `EvidenceFailed` and returns `Verify(e)`.
+
+### D-s4-l4a-4: Activation, settlement, release and the retry rule  (PROVISIONAL)
+Decision: activation happens inside `register`; stale evidence or a concentration breach commits the registration (purchase stays `Registered`) and returns `Err`. Settlement is system-driven on `tick`, not at `record_receipt`. `close` appends the release leaf itself through the `Signer`. Conflict retry is one initial attempt plus three retries; `ConflictRetries` increments per retry; exhaustion returns `AppError::Conflict`; non-conflict errors are not retried; a conflict after a leaf append must not write a second leaf.
+
+### D-s4-l4a-5: MemStore version tracking and MemBus semantics  (PROVISIONAL)
+Decision: domain aggregates always report version 0 and cannot be restored, so MemStore tracks stored versions itself: `save(x, expected)` compares against the version last observed by the transaction's `load` (or `expected` if it did not load); a new aggregate uses 0; a mismatch is `AppError::Port(PortError::Conflict)`. No store-wide lock is held during the closure. MemBus is synchronous and ordered; a subscriber error aborts `publish` and is returned, later events are not delivered.
+
+### D-s4-l4a-6: Logging through a LogSink port  (PROVISIONAL)
+Decision: `tracing` is not on the app allowlist, so the app logs through `LogSink` (`LogRecord{level, event, fields}`), event names `factorcheck.<use_case>`, fields from `request_id, program_id, aggregate_id, code, count, tag (at most 8 hex), tree_size`. OTel export is therefore not tested in this lane.
+
+### D-s4-l4a-7: Alert content shape and consent  (PROVISIONAL)
+Decision: duplicate alerts are `AlertContent::DuplicateRejected`, `DuplicateWinner`, `DuplicateSupplier` per D-29; `consent` reveals the counterparty only after both recipients consented; a non-recipient consent is `app.forbidden` or `reconciliation.consent_not_allowed`.
+
+### D-s4-l4a-8: Anchor lag gauge  (PROVISIONAL)
+Decision: `AnchorLagSeconds` is now minus the time of the oldest unanchored leaf, 0 when everything is anchored, refreshed on each tick.
+
+### D-s4-l4a-9: Scheduler run lifecycle  (PROVISIONAL)
+Decision: on tick a run moves Scheduled to Collecting after the period end, computes once all participants have submitted, publishes and emits `ReconciliationPublished`; an enclave failure sets `Failed` without failing the tick.
+
+### D-s4-l4a-10: Metric scope and SHA-256 gap  (PROVISIONAL)
+Decision: L4a emits 15 metrics; `OperatorEvaluations`, `OperatorRateLimited` (operator lane) and `HttpRequests` (http lane) are not emitted by the app. Deterministic ids (D-49.2) need SHA-256 but sha2 is not on the app allowlist: the implementer needs a private SHA-256 in the app or an approved allowlist or domain change. The domain `Participant::register` is still `todo!("L2a")` and must be implemented. Local toolchain note: installed stable is 1.90 against MSRV 1.95, so cargo needs `--ignore-rust-version`.
+
+### D-s4-l4a-11: Event restamping; domain `Participant::register`; invoice-open timing  (PROVISIONAL)
+Decision: aggregates load with version 0, so domain events of one aggregate would share ids. `App::emit` rebuilds each event with sequence = stored events of that aggregate + index in the batch. `Participant::register` was a `todo!("L2a")` that the app cannot run without; the implementer filled it minimally (operator iff an anchor address is given, else `AnchorAddressRoleMismatch`; version 0), a one-file edit outside the lane paths that L2a should confirm. `Invoice::open` takes the first evidence with captured_at one millisecond earlier, and facts of one batch with equal capture time are applied one millisecond apart, because `apply_customer_fact` ignores equal grade with equal time and the first facts would otherwise be dropped.
+
+### D-s4-l4a-12: In-memory worklists, no listing ports  (PROVISIONAL)
+Decision: the frozen ports list no programs, runs, evidence or purchase-to-program mapping. The app remembers what it created (programs, runs, evidence ids, purchase programs, sealed-input submitters) in private state and `tick` walks that. After a restart the worklist is empty until a listing port is added; a follow-up port change (post-freeze) is needed for a production deployment.
+
+### D-s4-l4a-13: Ingest idempotency and delivery  (PROVISIONAL)
+Decision: ingest is a batch re-pull. Its request hash covers actor, program and record count only (raw proofs of a re-pull differ in capture time), a same-key repeat returns the stored ids, is not counted in `IdempotentReplays`, and does not dispatch the outbox itself; every other use case dispatches pending outbox entries after commit and also after a failed attempt, and `tick` does too.
+
+### D-s4-l4a-14: Private SHA-256, hand-rolled reply codec, no ed25519 in the app  (PROVISIONAL)
+Decision: D-49.2 ids need SHA-256 but `sha2` is not on the app allowlist, so `hashing.rs` holds a private FIPS 180-4 SHA-256 (test vectors are exercised through the derived ids). The idempotency record stores a small hand-rolled encoding of the outcome (`codec.rs`) and the request hash is SHA-256 of the use-case name and the `Debug` form of the command. Leaf signatures come from the trusted `Signer` port and are not re-verified with ed25519 in the app, because the allowlist cannot be widened and `AppDeps` has no verifier port; the tests verify them independently.
+
+### D-s4-l4a-15: Missing invoice, rejected advance, intents, anchors  (PROVISIONAL)
+Decision: an offer naming an unknown invoice is `app.not_found`; `AdvanceExceedsRate` stores nothing (D-06 stores rejections for reject-reason errors only); `open_intent` records no quota (no port); `AnchorPublished` events are built by the app from `TagLog::latest_anchor` and the published anchor because `record_anchor` cannot be used after a replay; `ReconciliationRunDuration` observes the clock delta around the enclave call.
+
+### D-s4-l4a-16: Exhausted-conflict register leaves its leaf, the retry reuses it  (PROVISIONAL)
+Decision: D-49.3 fixes the order check_append, TagLog append, record_appended, and the tag log is not part of the unit of work, so after four conflicting attempts the first leaf stays (tree_size 1, no idempotency record). The app remembers the appended leaf per (actor, idempotency key, purchase) in private in-memory state (same style as D-s4-l4a-12), and the next attempt with the same key reuses it, skipping check_append and append, so the retry succeeds with that leaf and writes no second one (NFR-06, NFR-07). After a restart the memory is empty; a persisted record would need a post-freeze port.

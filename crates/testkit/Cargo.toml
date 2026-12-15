@@ -7,6 +7,10 @@ publish.workspace = true
 
 [dependencies]
 factorcheck-domain = { path = "../domain" }
+# D-s4-l4a-2: app tests reach adapters only through testkit (archtest AppNoAdapters, D-34).
+factorcheck-memstore = { path = "../adapters/memstore" }
+factorcheck-membus = { path = "../adapters/membus" }
+factorcheck-taglog = { path = "../adapters/taglog" }
 # D-51: fake Nitro attestation document generator (test support). p384 is approved for this crate and for
 # crates/adapters/enclave-host only. testkit is a dev-dependency of every consumer (archtest TestkitDevOnly).
 p384 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8", "pem", "std"] }

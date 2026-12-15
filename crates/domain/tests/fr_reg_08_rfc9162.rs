@@ -287,8 +287,12 @@ fn fr_reg_08_verify_inclusion_rejects_wrong_leaf_root_index_size_and_path() {
         let mut beyond = good(i);
         beyond.leaf_index = LeafIndex::new(u64::try_from(size).expect("u64"));
         reject(leaf, &beyond, &tree_root, "index at size");
+        // tree_size is bound only through the audit-path length and shape (RFC 9162
+        // 2.1.3.2); a size with the same path shape (e.g. 11 -> 12 for leaf 0) is
+        // authenticated by the trusted root, not by the proof. 32 leaves force a
+        // 5-element path, which no 11-leaf proof (at most 4 elements) can match.
         let mut bigger = good(i);
-        bigger.tree_size = TreeSize::new(u64::try_from(size + 1).expect("u64"));
+        bigger.tree_size = TreeSize::new(32);
         reject(leaf, &bigger, &tree_root, "wrong size");
         let mut flipped = good(i);
         let last = flipped.path.len() - 1;

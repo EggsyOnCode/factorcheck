@@ -995,3 +995,7 @@ Consequences: FR-INV-01, D-02.
 ### D-s4-l4facts-4: what an Unverified proof can do today (report, unchanged)  (PROVISIONAL)
 Decision: an Unverified customer-side record opens an invoice at ingest with grade B; an offer on it fails `financing.grade_below_minimum` under the default grade-A program; in a grade-B program `check_offer` passes and `verify_record` then answers `verify.malformed_proof` with the real RoutedVerifier (it verifies only ZkTlsPresentation), so the purchase ends Rejected. An Unverified proof never reaches an active purchase through verify.
 Consequences: golden scenarios 9 and 12 need the cXML route.
+
+### D-s4-l4facts-5: harness verifier returns the facts of the proof the mock source built  (PROVISIONAL)
+Decision: `crates/harness` `AcceptingVerifier` is out of this lane's paths, but the new FR-ZK-03 comparison made every golden scenario with portal or cXML evidence fail with `verify.fields_mismatch`. The mock sources now register, per proof bytes, the fact the proof discloses and its session time; the verifier returns exactly those (an unregistered proof proves no facts). The verifier is still the harness double and the real verifier is not replaced by it for any test that asks for the real one.
+Consequences: FR-ZK-03, golden scenarios.

@@ -107,6 +107,7 @@ pub struct Harness {
     invoices: BTreeMap<String, InvoiceState>,
     offers: BTreeMap<String, OfferState>,
     evidence: BTreeMap<String, Vec<EvidenceId>>,
+    verifier: Arc<AcceptingVerifier>,
     calls: Vec<String>,
     executed: Vec<Executed>,
     report: Option<Report>,
@@ -270,13 +271,14 @@ impl Harness {
         }
 
         let store = MemStore::new();
+        let verifier = Arc::new(AcceptingVerifier::new());
         let deps = AppDeps {
             clock: Arc::new(clock.clone()),
             tag_log: tag_log.clone(),
             signers,
             metrics: Arc::new(NullMetrics),
             logs: Arc::new(NullLogs),
-            verifier: Arc::new(AcceptingVerifier),
+            verifier: verifier.clone(),
             proofs: Arc::new(MemProofs::default()),
             enclave: Arc::new(SimulatedEnclave),
             alert_sink: Arc::new(RecordingSink::new()),
@@ -361,6 +363,7 @@ impl Harness {
             invoices,
             offers: BTreeMap::new(),
             evidence: BTreeMap::new(),
+            verifier,
             calls: Vec::new(),
             executed: Vec::new(),
             report: None,
@@ -572,6 +575,7 @@ impl Harness {
                 now.millis()
             )
             .into_bytes();
+            self.verifier.register(&raw, fact.clone(), now);
             records.push(SourceRecord {
                 fact,
                 evidence: EvidenceDraft {

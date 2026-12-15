@@ -62,3 +62,9 @@ files:
     lane: s2-l2c
   - path: services/operator/src/http.rs
     lane: s2-l2c
+  - path: crates/adapters/enclave-host/src/attestation/mod.rs
+    lane: s3-l3d
+  - path: crates/adapters/enclave-host/src/attestation/nitro.rs
+    lane: s3-l3d
+  - path: crates/adapters/enclave-host/src/attestation/simulated.rs
+    lane: s3-l3d

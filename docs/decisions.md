@@ -622,3 +622,8 @@ Consequences: lane L3d tests `crates/adapters/enclave-host/tests/attestation/`.
 Context: I11, FR-REC-09, `docs/wire/sealed-input.md`.
 Decision: a document with `kind: simulated` is rejected with `SimulatedNotAccepted` unless `accept_simulated_enclave` is true, before any parsing. When accepted it must parse as the canonical-JSON object with exactly the four members, `"kind":"simulated"` and 32/32/64-byte hex values (else `MalformedProof`); the ed25519 self-signature by `signing_public_key` over the user-data bytes must verify, otherwise `UserDataBindingMismatch`. The result carries `kind: Simulated`. The flag never relaxes Nitro verification.
 Consequences: lane L3d tests `simulated.rs`.
+
+### D-s3-l3d-4: p384 without default features; COSE parsed with ciborium  (PROVISIONAL)
+Context: `p384` default features include `ecdh`, which enables `elliptic-curve/hkdf`; `hkdf` is an unapproved crypto crate and archtest `ThresholdMinimal` then flags it under `voprf-threshold` (through `voprf` -> `elliptic-curve`, features are unified workspace-wide). `coset` is not in the offline registry and the COSE_Sign1 shape is four items.
+Decision: `p384` is declared with `default-features = false` and `features = ["ecdsa", "std"]` in enclave-host (testkit adds `pkcs8`, `pem` for certificate building), which keeps `hkdf` out of the graph. COSE_Sign1 is decoded directly with `ciborium` (no `coset`); the Sig_structure is rebuilt and checked with ES384. Intermediates must carry BasicConstraints CA=true; certificates must use ecdsa-with-SHA384. This edits the `p384` line of `crates/testkit/Cargo.toml` (a manifest, no test code).
+Consequences: FR-REC-02, NFR-04.

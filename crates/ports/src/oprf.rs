@@ -1,8 +1,10 @@
 //! Threshold VOPRF operator port (SRS 7.2; FR-REG-01, FR-REG-02, FR-REG-05, FR-REG-06, I5; D-07, D-08).
 
+use crate::enclave::AttestationDoc;
 use crate::error::PortError;
 use factorcheck_domain::shared::{
-    Ed25519Signature, FactorPseudonym, Instant, KeyEpoch, PurchaseId,
+    Ed25519PublicKey, Ed25519Signature, FactorPseudonym, Instant, KeyEpoch, Nonce, PurchaseId,
+    RunId,
 };
 
 /// One client per operator (SRS 7.2). The operator evaluates only against a signed intent (FR-REG-05);
@@ -19,6 +21,15 @@ pub trait OprfOperator {
         intent: &IntentToken,
         blinded: &BlindedElement,
     ) -> Result<(EvaluatedElement, DleqProof), PortError>;
+
+    /// Same as [`OprfOperator::evaluate`] for the enclave principal (D-43, FR-REC-04): the operator first
+    /// verifies the attestation document in `intent` (through `AttestationVerifier`; the simulated key only in
+    /// simulated mode), then the intent signature under the attested key, then the run quota.
+    fn evaluate_for_run(
+        &self,
+        intent: &EnclaveIntentToken,
+        blinded: &BlindedElement,
+    ) -> Result<(EvaluatedElement, DleqProof), PortError>;
 }
 
 /// Signed registration intent (FR-REG-05, D-07). The signature is ed25519 over
@@ -32,8 +43,31 @@ pub struct IntentToken {
     /// Expiry; at most 10 minutes after issue (FR-REG-05).
     pub expiry: Instant,
     /// Fresh per intent; prevents replay.
-    pub nonce: [u8; 16],
-    /// Factor's signature under its program pseudonym key.
+    pub nonce: Nonce,
+    /// Factor's signature under its program pseudonym key, produced through the `Signer` port (D-42).
+    pub signature: Ed25519Signature,
+}
+
+/// Intent of the enclave principal (D-43, FR-REC-04, `docs/wire/intent.md`): the enclave signs with its attested
+/// key, bound to a run. The quota is the number of invoices declared for the run (`declared_invoices`), not
+/// the per-factor hourly limit; each evaluation counts one against it and an evaluation past the declared count
+/// is `PortError::RateLimited`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnclaveIntentToken {
+    /// Run the evaluations belong to.
+    pub run_id: RunId,
+    /// Number of invoice keys the run declares (the per-run quota).
+    pub declared_invoices: u32,
+    /// Expiry; at most 10 minutes after issue.
+    pub expiry: Instant,
+    /// Fresh per intent.
+    pub nonce: Nonce,
+    /// Enclave signing key bound in the attestation user data (I11).
+    pub enclave_key: Ed25519PublicKey,
+    /// Attestation document the operator verifies before evaluating (simulated key in simulated mode).
+    pub attestation: AttestationDoc,
+    /// Signature by `enclave_key` over `ENCLAVE_INTENT_SIGNATURE_DOMAIN` plus the canonical encoding in
+    /// `docs/wire/intent.md`.
     pub signature: Ed25519Signature,
 }
 

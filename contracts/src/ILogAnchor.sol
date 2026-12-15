@@ -50,7 +50,7 @@ interface ILogAnchor {
     error UnknownSigner(address signer);
 
     /// @notice Signers must be strictly ascending by address, which rejects duplicates
-    ///         (PROVISIONAL D-49.6).
+    ///         (D-49.6).
     error SignersNotAscending();
 
     /// @notice A signature is not exactly 65 bytes (`r || s || v`) or has an invalid `v` or `s`.

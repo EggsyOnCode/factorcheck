@@ -9,6 +9,7 @@ use crate::shared::{
     CustomerId, CustomerInvoiceRef, Date, DomainError, EvidenceRef, Instant, InvoiceKey,
     InvoiceSnapshot, Money, MoneyError, PoNumber, ProgramId,
 };
+use serde::{Deserialize, Serialize};
 
 /// Receivables errors (FR-INV-02, FR-INV-05, FR-INV-06, I1).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -72,15 +73,15 @@ string_enum! {
         StripLeadingZeros => "strip_leading_zeros",
         /// Remove separators `- _ . / space` (D-02).
         RemoveSeparators => "remove_separators",
-        /// Regex replace; Rust `regex` dialect, no look-around (D-02). See PROVISIONAL D-40: the `regex`
-        /// crate is outside the domain allowlist.
+        /// Regex replace; Rust `regex` dialect, no look-around (D-02). Uses the `regex` crate, allowed in the
+        /// domain by D-40.
         RegexReplace => "regex_replace",
     }
 }
 
 /// One ordered transform: an op and its string arguments (D-02 `{op, args}`; `regex_replace` takes
 /// `[pattern, replacement]`, the others no arguments).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transform {
     /// Which transform.
     pub op: TransformOp,
@@ -89,7 +90,8 @@ pub struct Transform {
 }
 
 /// Version number of a normalization profile (D-02, file name `<customer-slug>@<version>.yaml`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct ProfileVersion(u32);
 
 impl ProfileVersion {
@@ -116,13 +118,63 @@ impl NormalizedRef {
     }
 }
 
+/// A compiled regular expression with value equality on its source pattern (D-40). `regex::Regex` has no
+/// `PartialEq`; two compiled patterns are equal exactly when their source text is equal, which keeps
+/// `NormalizationProfile: PartialEq` meaningful.
+#[derive(Debug, Clone)]
+pub struct CompiledPattern {
+    source: String,
+    compiled: regex::Regex,
+}
+
+impl CompiledPattern {
+    /// Compiles `pattern` in the Rust `regex` dialect; a pattern that does not compile is
+    /// `ReceivablesError::InvalidProfile` (FR-INV-02 "fail at load").
+    pub fn compile(_pattern: &str) -> Result<CompiledPattern, ReceivablesError> {
+        todo!("L1a: FR-INV-02 (D-40)")
+    }
+
+    /// The source pattern text.
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// The compiled regex.
+    pub fn compiled(&self) -> &regex::Regex {
+        &self.compiled
+    }
+}
+
+impl PartialEq for CompiledPattern {
+    fn eq(&self, other: &CompiledPattern) -> bool {
+        self.source == other.source
+    }
+}
+
+impl Eq for CompiledPattern {}
+
+/// Wire form of a profile; deserialization re-runs [`NormalizationProfile::new`] (D-46).
+#[derive(Serialize, Deserialize)]
+struct NormalizationProfileWire {
+    customer: CustomerId,
+    version: ProfileVersion,
+    transforms: Vec<Transform>,
+}
+
 /// Versioned per-customer normalization rules, shared by all participants (SRS 1.3, FR-INV-02, D-02).
-/// YAML schema: `docs/wire/normalization-profile.md`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// YAML schema: `docs/wire/normalization-profile.md`. The YAML loader is the adapter
+/// `crates/adapters/normalization-yaml` (D-49.18); it calls [`NormalizationProfile::new`], which compiles the
+/// `regex_replace` patterns, so an invalid profile fails at load.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    try_from = "NormalizationProfileWire",
+    into = "NormalizationProfileWire"
+)]
 pub struct NormalizationProfile {
     customer: CustomerId,
     version: ProfileVersion,
     transforms: Vec<Transform>,
+    patterns: Vec<CompiledPattern>,
 }
 
 impl NormalizationProfile {
@@ -149,6 +201,11 @@ impl NormalizationProfile {
     /// Ordered transforms.
     pub fn transforms(&self) -> &[Transform] {
         &self.transforms
+    }
+
+    /// Compiled patterns, one per `regex_replace` transform, in transform order (D-40).
+    pub fn patterns(&self) -> &[CompiledPattern] {
+        &self.patterns
     }
 
     /// `norm(po_no)` (FR-INV-03).
@@ -276,5 +333,23 @@ impl Invoice {
     /// Read-only view for Financing and Reconciliation.
     pub fn snapshot(&self) -> InvoiceSnapshot {
         todo!("L1b: FR-INV-01")
+    }
+}
+
+impl From<NormalizationProfile> for NormalizationProfileWire {
+    fn from(profile: NormalizationProfile) -> NormalizationProfileWire {
+        NormalizationProfileWire {
+            customer: profile.customer,
+            version: profile.version,
+            transforms: profile.transforms,
+        }
+    }
+}
+
+impl TryFrom<NormalizationProfileWire> for NormalizationProfile {
+    type Error = ReceivablesError;
+
+    fn try_from(wire: NormalizationProfileWire) -> Result<NormalizationProfile, ReceivablesError> {
+        NormalizationProfile::new(wire.customer, wire.version, wire.transforms)
     }
 }

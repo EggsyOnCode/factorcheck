@@ -12,9 +12,10 @@ use factorcheck_domain::shared::{
     ProgramId, ProofRef, PurchaseId, RejectReason, RunId, SourceType, Tag,
 };
 use factorcheck_ports::SignedRecipientOutput;
+use serde::{Deserialize, Serialize};
 
 /// Evidence record view (`EvidenceService::verify`, FR-API-01 "evidence upload and status").
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceView {
     /// Record identifier.
     pub id: EvidenceId,
@@ -34,7 +35,7 @@ pub struct EvidenceView {
 
 /// Purchase view (`FinancingService::status`, FR-API-01 "purchase status"), visible to the owning factor
 /// and the supplier only.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PurchaseView {
     /// Purchase identifier.
     pub id: PurchaseId,
@@ -58,7 +59,7 @@ pub struct PurchaseView {
 
 /// Reconciliation run view for one party (`ReconciliationService::result`, FR-REC-06, FR-REC-10). Contains
 /// only the caller's own signed output (I7).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunView {
     /// Run.
     pub id: RunId,
@@ -77,7 +78,7 @@ pub struct RunView {
 }
 
 /// Result of `RegistryService::audit` (FR-REG-10): what is recomputed from the public log alone.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditReport {
     /// Findings recomputed from the leaves.
     pub findings: AuditFindings,
@@ -88,7 +89,7 @@ pub struct AuditReport {
 }
 
 /// Alert view for its recipient (FR-ALR-01 to FR-ALR-03, D-10).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertView {
     /// Alert identifier.
     pub id: AlertId,

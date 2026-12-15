@@ -1,10 +1,20 @@
 //! Money (SRS 1.4, 3.3; D-01, NFR-03). Integer minor units in an i128, never a float.
 
 use super::{BasisPoints, Currency, MoneyError, Rounding};
+use serde::{Deserialize, Serialize};
+
+/// Wire form of money: `minor` is a decimal string because an i128 does not fit a JSON number
+/// (D-49.10, `docs/wire/encoding.md`).
+#[derive(Serialize, Deserialize)]
+struct MoneyWire {
+    currency: Currency,
+    minor: String,
+}
 
 /// Non-negative amount in minor units with its currency (D-01). Checked arithmetic only; a currency
 /// mismatch is an error, overflow never wraps (NFR-03).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "MoneyWire", into = "MoneyWire")]
 pub struct Money {
     minor: i128,
     currency: Currency,
@@ -69,7 +79,8 @@ impl Money {
 }
 
 /// Signed amount in minor units for deltas (D-01 "signed deltas use a separate checked type").
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "MoneyWire", into = "MoneyWire")]
 pub struct SignedMoney {
     minor: i128,
     currency: Currency,
@@ -89,5 +100,42 @@ impl SignedMoney {
     /// Currency of the amount.
     pub fn currency(&self) -> Currency {
         self.currency
+    }
+}
+
+impl From<Money> for MoneyWire {
+    fn from(value: Money) -> MoneyWire {
+        MoneyWire {
+            currency: value.currency,
+            minor: value.minor.to_string(),
+        }
+    }
+}
+
+impl TryFrom<MoneyWire> for Money {
+    type Error = String;
+
+    /// Deserialization goes through [`Money::new`], so a negative amount cannot be built from the wire.
+    fn try_from(wire: MoneyWire) -> Result<Money, String> {
+        let minor = wire.minor.parse::<i128>().map_err(|e| e.to_string())?;
+        Money::new(minor, wire.currency).map_err(|e| e.to_string())
+    }
+}
+
+impl From<SignedMoney> for MoneyWire {
+    fn from(value: SignedMoney) -> MoneyWire {
+        MoneyWire {
+            currency: value.currency,
+            minor: value.minor.to_string(),
+        }
+    }
+}
+
+impl TryFrom<MoneyWire> for SignedMoney {
+    type Error = String;
+
+    fn try_from(wire: MoneyWire) -> Result<SignedMoney, String> {
+        let minor = wire.minor.parse::<i128>().map_err(|e| e.to_string())?;
+        Ok(SignedMoney::new(minor, wire.currency))
     }
 }

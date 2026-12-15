@@ -8,3 +8,4 @@ publish.workspace = true
 [dependencies]
 factorcheck-domain = { path = "../domain" }
 factorcheck-ports = { path = "../ports" }
+serde = { version = "1", features = ["derive"] }

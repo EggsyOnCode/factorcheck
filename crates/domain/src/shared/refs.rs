@@ -1,14 +1,35 @@
 //! Customer, invoice, tag and log value objects (SRS 3.3; D-01, D-02, FR-INV-03).
 
 use super::{
-    CustomerKind, DomainError, EvidenceGrade, EvidenceId, FreshnessLimit, Instant, InvoiceStatus,
-    Money, ProgramId,
+    CustomerKind, Date, DomainError, EvidenceGrade, EvidenceId, FreshnessLimit, Instant,
+    InvoiceStatus, Money, ProgramId,
 };
+use serde::{Deserialize, Serialize};
 use std::fmt;
+
+/// Wire form of a customer ID: `{"kind": "ein", "digits": "123456789"}` (`docs/wire/encoding.md`).
+#[derive(Serialize, Deserialize)]
+struct CustomerIdWire {
+    kind: CustomerKind,
+    digits: String,
+}
+
+/// First 4 bytes as 8 lowercase hex characters: the only part of a key or tag that `Debug` and logs may
+/// show (NFR-05, SRS 3.3). Data-only, no behaviour, so derived `Debug` elsewhere never panics.
+fn hex_prefix(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(8);
+    for byte in bytes.iter().take(4) {
+        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        out.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+    }
+    out
+}
 
 /// Customer (account debtor) identity: EIN or DUNS, 9 ASCII digits, no checksum (SRS 3.3, D-01). Equality
 /// is on both kind and digits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "CustomerIdWire", into = "CustomerIdWire")]
 pub struct CustomerId {
     kind: CustomerKind,
     digits: [u8; 9],
@@ -38,7 +59,8 @@ impl CustomerId {
 
 /// The invoice identifier as it appears in the customer's system, stored raw, 1 to 64 bytes (SRS 3.3).
 /// Never the supplier's own number (FR-INV-04).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct CustomerInvoiceRef(String);
 
 impl CustomerInvoiceRef {
@@ -54,7 +76,8 @@ impl CustomerInvoiceRef {
 }
 
 /// Purchase order number, stored raw, 1 to 64 bytes (SRS 3.3).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct PoNumber(String);
 
 impl PoNumber {
@@ -76,9 +99,22 @@ fixed_bytes! {
 }
 
 impl fmt::Debug for InvoiceKey {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!("L1a: SRS 3.3 InvoiceKey Debug prints only the first 4 bytes")
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "InvoiceKey({}..)", hex_prefix(self.as_bytes()))
     }
+}
+
+fixed_bytes! {
+    /// The 32 VOPRF output bytes of a [`Tag`], hex on the wire (`docs/wire/encoding.md`).
+    #[derive(Debug)]
+    TagBytes, 32
+}
+
+/// Wire form of a tag: `{"value": "<64 hex>", "epoch": n}`; every 32-byte value is valid.
+#[derive(Serialize, Deserialize)]
+struct TagWire {
+    value: TagBytes,
+    epoch: KeyEpoch,
 }
 
 fixed_bytes! {
@@ -103,15 +139,15 @@ fixed_bytes! {
 
 impl CustomerPseudonym {
     /// `HMAC-SHA256(program_secret, CUSTOMER_PSEUDONYM_DOMAIN || customer.preimage_bytes())` truncated to
-    /// 16 bytes (D-01; PROVISIONAL D-41 fixes the construction). HMAC is built from `sha2` in the
-    /// domain because the `hmac` crate is outside the domain allowlist (archtest rule 1).
+    /// 16 bytes (D-01). Uses the `hmac` crate with `sha2` (D-41), not a hand-rolled HMAC.
     pub fn derive(_program_secret: &[u8; 32], _customer: &CustomerId) -> CustomerPseudonym {
         todo!("L1a: SRS 3.3 CustomerPseudonym (D-01)")
     }
 }
 
 /// VOPRF key epoch; every tag carries its epoch (SRS 1.3, FR-REG-07).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct KeyEpoch(u32);
 
 impl KeyEpoch {
@@ -128,8 +164,9 @@ impl KeyEpoch {
 
 /// The VOPRF output over an invoice key (a pseudorandom 32 bytes) plus its key epoch (SRS 3.3). Log output
 /// shows only a truncated prefix (NFR-05), so `Debug` prints the first 4 bytes and the epoch
-/// (PROVISIONAL D-41).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// .
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(from = "TagWire", into = "TagWire")]
 pub struct Tag {
     value: [u8; 32],
     epoch: KeyEpoch,
@@ -153,13 +190,19 @@ impl Tag {
 }
 
 impl fmt::Debug for Tag {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!("L1a: NFR-05 Tag Debug prints a truncated prefix")
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Tag({}.., epoch {})",
+            hex_prefix(&self.value),
+            self.epoch.get()
+        )
     }
 }
 
 /// Zero-based index of a leaf in the tag log (SRS 3.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct LeafIndex(u64);
 
 impl LeafIndex {
@@ -175,7 +218,8 @@ impl LeafIndex {
 }
 
 /// Number of leaves in the tag log (SRS 3.3, I6: never decreases).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct TreeSize(u64);
 
 impl TreeSize {
@@ -192,7 +236,7 @@ impl TreeSize {
 
 /// What a context needs to know about one EvidenceRecord without importing the Evidence context
 /// (SRS 3.2 ApplyCustomerFact, I1, I2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceRef {
     /// Evidence record identifier.
     pub id: EvidenceId,
@@ -211,7 +255,7 @@ impl EvidenceRef {
 }
 
 /// Read-only view of an Invoice for other contexts (FR-FIN-03, I2, FR-FIN-07, FR-REC-01).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InvoiceSnapshot {
     /// Owning program.
     pub program_id: ProgramId,
@@ -225,6 +269,8 @@ pub struct InvoiceSnapshot {
     pub approved: Option<Money>,
     /// Amount the customer has paid so far.
     pub paid: Money,
+    /// Date the customer paid (the latest payment date), if any payment is known (FR-FIN-07, FR-REC-01).
+    pub paid_date: Option<Date>,
     /// Total credited amount (FR-INV-05).
     pub credited: Money,
     /// Highest grade among stored facts.
@@ -233,4 +279,65 @@ pub struct InvoiceSnapshot {
     pub captured_at: Instant,
     /// Evidence records behind the stored facts (FR-INV-01).
     pub evidence: Vec<EvidenceId>,
+}
+
+impl From<Tag> for TagWire {
+    fn from(tag: Tag) -> TagWire {
+        TagWire {
+            value: TagBytes::from_bytes(tag.value),
+            epoch: tag.epoch,
+        }
+    }
+}
+
+impl From<TagWire> for Tag {
+    fn from(wire: TagWire) -> Tag {
+        Tag::new(*wire.value.as_bytes(), wire.epoch)
+    }
+}
+
+impl From<CustomerId> for CustomerIdWire {
+    fn from(id: CustomerId) -> CustomerIdWire {
+        CustomerIdWire {
+            kind: id.kind,
+            digits: id.digits.iter().map(|d| char::from(*d)).collect(),
+        }
+    }
+}
+
+impl TryFrom<CustomerIdWire> for CustomerId {
+    type Error = DomainError;
+
+    /// Deserialization goes through [`CustomerId::new`].
+    fn try_from(wire: CustomerIdWire) -> Result<CustomerId, DomainError> {
+        CustomerId::new(wire.kind, &wire.digits)
+    }
+}
+
+impl From<CustomerInvoiceRef> for String {
+    fn from(value: CustomerInvoiceRef) -> String {
+        value.0
+    }
+}
+
+impl TryFrom<String> for CustomerInvoiceRef {
+    type Error = DomainError;
+
+    fn try_from(raw: String) -> Result<CustomerInvoiceRef, DomainError> {
+        CustomerInvoiceRef::new(&raw)
+    }
+}
+
+impl From<PoNumber> for String {
+    fn from(value: PoNumber) -> String {
+        value.0
+    }
+}
+
+impl TryFrom<String> for PoNumber {
+    type Error = DomainError;
+
+    fn try_from(raw: String) -> Result<PoNumber, DomainError> {
+        PoNumber::new(&raw)
+    }
 }

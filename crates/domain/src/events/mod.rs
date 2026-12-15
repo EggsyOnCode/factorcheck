@@ -3,7 +3,7 @@
 //! Events are past-tense records with an event ID, aggregate ID, occurrence instant and payload. They are
 //! returned by aggregate methods and by the application, written to the outbox inside the unit of work and
 //! delivered after commit, in order, at least once (D-14); a domain method never dispatches. Identifiers
-//! are derived deterministically (PROVISIONAL D-49.2, NFR-02).
+//! are derived deterministically (D-49.2, NFR-02).
 
 use crate::shared::{CustomerPseudonym, RejectReason};
 use crate::shared::{
@@ -11,9 +11,10 @@ use crate::shared::{
     KeyEpoch, LeafIndex, LeafType, MerkleRoot, Money, ParticipantId, ProgramId, PurchaseId,
     PurchaseOutcome, RatioBucket, RunId, Tag, TreeSize,
 };
+use serde::{Deserialize, Serialize};
 
 /// Which aggregate an event belongs to (SRS 3.4 "aggregate ID").
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AggregateId {
     /// An Invoice, identified by (program, invoice key) (FR-INV-01).
     Invoice {
@@ -35,7 +36,7 @@ pub enum AggregateId {
 }
 
 /// Event envelope (SRS 3.4): ID, aggregate, instant, payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Event {
     id: EventId,
     aggregate: AggregateId,
@@ -78,7 +79,7 @@ impl Event {
 }
 
 /// Payload of every event in SRS 3.4, one variant per event name.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventPayload {
     /// Receivables: a customer-side fact was accepted (consumed by Financing and Reconciliation).
     CustomerFactRecorded(CustomerFactRecorded),
@@ -130,7 +131,7 @@ impl EventPayload {
 }
 
 /// `CustomerFactRecorded` (Receivables; FR-INV-01, FR-INV-05).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomerFactRecorded {
     /// Owning program.
     pub program_id: ProgramId,
@@ -145,7 +146,7 @@ pub struct CustomerFactRecorded {
 }
 
 /// `EvidenceVerified` (Evidence; FR-FIN-02).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceVerified {
     /// Verified record.
     pub evidence_id: EvidenceId,
@@ -154,7 +155,7 @@ pub struct EvidenceVerified {
 }
 
 /// `EvidenceRejected` (Evidence; FR-FIN-02, D-05).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceRejected {
     /// Rejected record.
     pub evidence_id: EvidenceId,
@@ -164,7 +165,7 @@ pub struct EvidenceRejected {
 
 /// `OfferSubmitted` (Financing; FR-FIN-01). Carries no invoice key: the key travels point to point and is
 /// never published (D-06).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OfferSubmitted {
     /// New purchase.
     pub purchase_id: PurchaseId,
@@ -177,7 +178,7 @@ pub struct OfferSubmitted {
 }
 
 /// `RegistrationAppended` (Registry; FR-REG-07, SRS 5.2 Registration).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegistrationAppended {
     /// Program whose log grew.
     pub program_id: ProgramId,
@@ -198,7 +199,7 @@ pub struct RegistrationAppended {
 /// `DuplicateDetected` (Registry; FR-REG-04, FR-ALR-01, D-04, D-30). One event per rejected append; no leaf
 /// is written for the rejected registration, so the tree size and root are unchanged. The app builds it with
 /// `now` from the Clock after the domain returned the registry error (D-30).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DuplicateDetected {
     /// Program whose log rejected the append.
     pub program_id: ProgramId,
@@ -215,7 +216,7 @@ pub struct DuplicateDetected {
 }
 
 /// `PurchaseActivated` (Financing; I2, I3).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PurchaseActivated {
     /// Activated purchase.
     pub purchase_id: PurchaseId,
@@ -234,7 +235,7 @@ pub struct PurchaseActivated {
 /// `PurchaseClosed` (Financing; FR-FIN-08, D-03). Raised for every terminal transition, including a
 /// Rejected purchase without a registration, in which case `registration` is `None` and the registry
 /// handler is a no-op (no release leaf).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PurchaseClosed {
     /// Closed purchase.
     pub purchase_id: PurchaseId,
@@ -249,7 +250,7 @@ pub struct PurchaseClosed {
 }
 
 /// `AnchorPublished` (Registry; FR-REG-09, D-09).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnchorPublished {
     /// Program anchored.
     pub program_id: ProgramId,
@@ -266,7 +267,7 @@ pub struct AnchorPublished {
 }
 
 /// `ReconciliationPublished` (Reconciliation; FR-REC-06, FR-REC-10).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReconciliationPublished {
     /// Published run.
     pub run_id: RunId,
@@ -279,7 +280,7 @@ pub struct ReconciliationPublished {
 }
 
 /// `OverAdvanceDetected` (Reconciliation; I8, FR-REC-05). Names the customer only by pseudonym (FR-REC-06).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverAdvanceDetected {
     /// Run that found it.
     pub run_id: RunId,
@@ -290,7 +291,7 @@ pub struct OverAdvanceDetected {
 }
 
 /// `RemittanceBreakDetected` (Reconciliation; I9, FR-REC-05).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemittanceBreakDetected {
     /// Run that found it.
     pub run_id: RunId,
@@ -301,7 +302,7 @@ pub struct RemittanceBreakDetected {
 }
 
 /// `RollForwardBreakDetected` (Reconciliation; I10, FR-REC-05).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RollForwardBreakDetected {
     /// Run that found it.
     pub run_id: RunId,

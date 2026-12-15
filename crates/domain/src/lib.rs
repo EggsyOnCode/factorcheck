@@ -1,6 +1,7 @@
 //! FactorCheck domain core (SRS 3, 5, 6.1; interface freeze S0b).
 //!
-//! Pure Rust: std plus `sha2` and `thiserror` only (SRS 6.1, NFR-04, archtest rule 1). No clock reads (the
+//! Pure Rust: std plus the SRS 6.1 allowlist `sha2`, `thiserror`, `regex` (D-40), `serde` derive (D-46) and
+//! `hmac` (D-41) (SRS 6.1, NFR-04, archtest rule 1). No clock reads (the
 //! current instant is always a parameter, SRS 1.4), no floats (NFR-03), `BTreeMap` never `HashMap`
 //! (NFR-02), no `unsafe`. Context modules use `shared` and `events` only, never each other (SRS 6.3 rules 1
 //! and 2); anything two contexts both need lives in `shared`.
@@ -16,6 +17,9 @@
 //!   implementing lane renames them without changing the signature.
 //! - State and value sets are string enums with `as_str`/`parse` (`ALL` lists the variants).
 //! - Every error enum has a stable `code()` of the form `<context>.<snake_case_variant>`.
+//! - serde (D-46): plain data structs derive `Serialize`/`Deserialize`. A value object with an invariant
+//!   deserializes through its constructor (`#[serde(try_from = ...)]`), so an invalid value can never be
+//!   built from the wire. Fixed-size byte types and string enums use their hex and string forms.
 
 /// Declares a string enum (domain states and value sets are string enums, never literal unions).
 /// Generates the enum, `ALL`, `as_str` and `parse`. The string is the stable wire and storage form.
@@ -44,6 +48,25 @@ macro_rules! string_enum {
             /// Inverse of [`Self::as_str`]; `None` for an unknown string.
             pub fn parse(text: &str) -> Option<$name> {
                 match text { $( $text => Some($name::$variant), )+ _ => None }
+            }
+        }
+
+        impl serde::Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let text = <String as serde::Deserialize>::deserialize(deserializer)?;
+                $name::parse(&text).ok_or_else(|| {
+                    <D::Error as serde::de::Error>::custom(format!(
+                        "unknown {} value `{}`",
+                        stringify!($name),
+                        text
+                    ))
+                })
             }
         }
     };
@@ -84,6 +107,19 @@ macro_rules! fixed_bytes {
             /// Parses lowercase or uppercase hex of exactly the right length.
             pub fn from_hex(_text: &str) -> Result<Self, $crate::shared::DomainError> {
                 todo!("L1a: SRS 3.3 value objects")
+            }
+        }
+
+        impl serde::Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(&self.to_hex())
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let text = <String as serde::Deserialize>::deserialize(deserializer)?;
+                Self::from_hex(&text).map_err(<D::Error as serde::de::Error>::custom)
             }
         }
     };

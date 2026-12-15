@@ -12,6 +12,9 @@ pub const LEAF_SIGNATURE_DOMAIN: &str = "factorcheck/leaf/v1";
 /// Registration-intent signature prefix (FR-REG-05, D-07).
 pub const INTENT_SIGNATURE_DOMAIN: &str = "factorcheck/intent/v1";
 
+/// Enclave-principal intent signature prefix (FR-REC-04, D-43).
+pub const ENCLAVE_INTENT_SIGNATURE_DOMAIN: &str = "factorcheck/intent-enclave/v1";
+
 /// HTTP request signature prefix (NFR-09, D-12; docs/api.md).
 pub const REQUEST_SIGNATURE_DOMAIN: &str = "factorcheck/request/v1";
 
@@ -24,10 +27,13 @@ pub const SEALED_INPUT_INFO: &str = "factorcheck/sealed-input/v1";
 /// Key under which the per-program HMAC for `CustomerPseudonym` is domain-separated (SRS 3.3, D-01).
 pub const CUSTOMER_PSEUDONYM_DOMAIN: &str = "factorcheck/pseudonym/customer/v1";
 
-/// Prefix for deterministic identifier derivation (PROVISIONAL D-49.2; NFR-02, NFR-07).
+/// HPKE `info` for sealed run outputs (FR-REC-06, D-45).
+pub const SEALED_OUTPUT_INFO: &str = "factorcheck/sealed-output/v1";
+
+/// Prefix for deterministic identifier derivation (D-49.2; NFR-02, NFR-07).
 pub const ID_DERIVATION_DOMAIN: &str = "factorcheck/id/v1";
 
-/// Prefix for deterministic event identifier derivation (PROVISIONAL D-49.2; NFR-02).
+/// Prefix for deterministic event identifier derivation (D-49.2; NFR-02).
 pub const EVENT_ID_DOMAIN: &str = "factorcheck/event-id/v1";
 
 /// Prefix of the message the enclave's attestation user data signs or hashes (FR-ENC-03, FR-REC-02).

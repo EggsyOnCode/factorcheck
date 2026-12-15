@@ -9,10 +9,11 @@
 use crate::events::Event;
 use crate::shared::{
     AlertId, BasisPoints, CustomerId, CustomerPseudonym, Date, DomainError, EvidenceGrade,
-    EvidenceMethod, FactorPseudonym, InclusionProof, Instant, InvoiceKey, InvoiceStatus, LeafIndex,
-    Money, MoneyError, ParticipantId, ProgramId, PurchaseId, RatioBucket, RunId, SourceId,
-    SourceType, Tag, TreeSize,
+    EvidenceMethod, FactorPseudonym, HexBytes, InclusionProof, Instant, InvoiceKey, InvoiceStatus,
+    LeafIndex, Money, MoneyError, ParticipantId, ProgramId, PurchaseId, RatioBucket, RunId,
+    SourceId, SourceType, Tag, TreeSize,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Reconciliation errors.
@@ -77,7 +78,7 @@ string_enum! {
 }
 
 /// Reconciliation period, inclusive calendar days.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct RunPeriod {
     /// First day of the period.
     pub start: Date,
@@ -183,7 +184,7 @@ impl ReconciliationRun {
 }
 
 /// One receipt a factor recorded (FR-REC-01, I9).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReceiptEntry {
     /// Date the factor received money.
     pub date: Date,
@@ -192,7 +193,7 @@ pub struct ReceiptEntry {
 }
 
 /// One active purchase in a factor's book (FR-REC-01: tag, outstanding amount, receipts).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PurchaseEntry {
     /// Purchase identifier.
     pub purchase_id: PurchaseId,
@@ -208,7 +209,7 @@ pub struct PurchaseEntry {
 
 /// Plaintext sealed input of one factor (FR-REC-01): its active purchases. A factor never sends another
 /// factor's data (NFR-05).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FactorInput {
     /// Run the input belongs to.
     pub run_id: RunId,
@@ -223,7 +224,7 @@ pub struct FactorInput {
 }
 
 /// One evidence item re-verified inside the enclave (FR-REC-03).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceItem {
     /// Source identifier.
     pub source_id: SourceId,
@@ -233,12 +234,16 @@ pub struct EvidenceItem {
     pub method: EvidenceMethod,
     /// Capture time.
     pub captured_at: Instant,
-    /// Raw proof bytes (presentation or signed message).
-    pub proof: Vec<u8>,
+    /// Whether the source reports payment at all (D-47). False for sources that do not reliably report
+    /// Paid (cXML, FR-SRC-04): a status that would give `NotPaid` then gives `Unknown`.
+    pub paid_status_reported: bool,
+    /// Raw proof bytes: the TLSNotary presentation or the signed message, verified inside the enclave by the
+    /// [`EvidenceVerification`] seam (D-44, FR-REC-03); the host never vouches for a grade.
+    pub proof: HexBytes,
 }
 
 /// One invoice of the supplier's customer-side facts (FR-REC-01).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InvoiceEntry {
     /// Invoice key in clear to the enclave; it obtains the tag through the operator protocol (FR-REC-04).
     pub invoice_key: InvoiceKey,
@@ -252,15 +257,14 @@ pub struct InvoiceEntry {
     pub paid_date: Option<Date>,
     /// Credited amount (I10).
     pub credited: Money,
-    /// Evidence proofs the enclave verifies (FR-REC-03).
+    /// Evidence proofs the enclave verifies itself (FR-REC-03, D-44). There is no grade field in the
+    /// input: the grade is the result of [`EvidenceVerification::verified_grade`], and entries below the
+    /// program minimum grade are ignored (FR-REC-03).
     pub evidence: Vec<EvidenceItem>,
-    /// Grade established by the enclave after verification. MUST be `None` in a sealed input; any value a
-    /// participant sends is ignored. The engine ignores entries below the program minimum grade (FR-REC-03).
-    pub verified_grade: Option<EvidenceGrade>,
 }
 
 /// Customer-side section of the supplier input (I8, I9, I10).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomerSection {
     /// Customer identity (never leaves the enclave; outputs use the pseudonym, D-01, D-10).
     pub customer: CustomerId,
@@ -272,8 +276,20 @@ pub struct CustomerSection {
     pub invoices: Vec<InvoiceEntry>,
 }
 
+fixed_bytes! {
+    /// Per-program HMAC secret for customer pseudonyms (D-01, D-49.4). Hex on the wire inside the sealed
+    /// input only; `Debug` is redacted (NFR-05).
+    PseudonymSecret, 32
+}
+
+impl std::fmt::Debug for PseudonymSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PseudonymSecret(redacted)")
+    }
+}
+
 /// Plaintext sealed input of the supplier (FR-REC-01).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SupplierInput {
     /// Run the input belongs to.
     pub run_id: RunId,
@@ -283,14 +299,14 @@ pub struct SupplierInput {
     pub participant: ParticipantId,
     /// Period covered.
     pub period: RunPeriod,
-    /// Per-program secret for `CustomerPseudonym::derive` (PROVISIONAL D-49.4).
-    pub pseudonym_secret: [u8; 32],
+    /// Per-program secret for `CustomerPseudonym::derive` (D-49.4).
+    pub pseudonym_secret: PseudonymSecret,
     /// Customers with their facts.
     pub customers: Vec<CustomerSection>,
 }
 
 /// Parameters of the checks (config keys of NFR-13, program terms D-06, D-11).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunParams {
     /// Minimum evidence grade for facts used (FR-REC-03).
     pub min_grade: EvidenceGrade,
@@ -330,7 +346,8 @@ string_enum! {
 
 /// Alert body per recipient and disclosure policy (FR-REC-06, FR-ALR-01, FR-ALR-02, D-04, D-10, D-29).
 /// Each variant states exactly what that recipient may see; nothing else is ever included (I7).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum AlertContent {
     /// D-04 (a), to the rejected factor: its own purchase ID, the tag, the winning leaf index, an
     /// inclusion proof for that leaf at the current tree size, and the tree size up to which no release leaf
@@ -525,7 +542,7 @@ impl Alert {
 
 /// Signed unit of an output: what one recipient receives from a run (FR-REC-06, FR-REC-09, FR-REC-10).
 /// Empty `alerts` means "run completed, no alerts".
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunOutput {
     /// Run.
     pub run_id: RunId,
@@ -553,11 +570,24 @@ impl RunOutput {
     }
 }
 
+/// In-enclave evidence verification seam (D-44, FR-REC-03, I11). The enclave implements it with the
+/// verification-only `tlsn-core` and `ed25519-dalek` crates; `evaluate` calls it for every [`EvidenceItem`] so
+/// the grade is established inside the enclave, never taken from the host or the participant. Pure given its
+/// inputs (the trust roots are fixed at construction).
+pub trait EvidenceVerification {
+    /// Verifies the item's presentation or signed message and returns its grade (FR-SRC-02, D-05).
+    /// An item that fails verification is an error and its invoice is ignored by the engine.
+    fn verified_grade(&self, item: &EvidenceItem) -> Result<EvidenceGrade, ReconciliationError>;
+}
+
 /// Runs I8, I9, I10, the early-repayment flag and the program concentration check over the joined inputs
 /// and returns one output per recipient (FR-REC-05 to FR-REC-08, I7 to I10; D-01, D-11). Pure and
 /// independent of input order (NFR-02). `tags` maps each supplier invoice key to the tag the enclave
-/// obtained (FR-REC-04); entries below `params.min_grade` are ignored (FR-REC-03).
+/// obtained (FR-REC-04); `verifier` establishes each evidence grade inside the enclave (D-44) and entries
+/// below `params.min_grade` are ignored (FR-REC-03). The returned plaintext outputs are sealed per recipient
+/// by the enclave before leaving it (D-45).
 pub fn evaluate(
+    _verifier: &dyn EvidenceVerification,
     _params: &RunParams,
     _tags: &BTreeMap<InvoiceKey, Tag>,
     _supplier: &SupplierInput,

@@ -1,8 +1,8 @@
 //! Driving ports: the use-case traits (SRS 7.1, FR-API-01; D-12, D-14). Implemented by lane L4a, called by
 //! the HTTP adapter, the CLI, the scenario harness and the scheduler.
 //!
-//! The method set and signatures follow SRS 7.1 literally. Two kinds of deviation are PROVISIONAL
-//! (D-49.8): read methods take `as_party` where NFR-09 and I7 require the caller's identity, and methods
+//! The method set and signatures follow SRS 7.1 literally. Two kinds of deviation (confirmed,
+//! D-49.8): read methods take `as_party` where NFR-09 and I7 require the caller's identity, and methods
 //! are added where FR-API-01 lists an operation that SRS 7.1 has no method for.
 
 use crate::commands::{
@@ -28,7 +28,11 @@ pub trait ProgramService {
 pub trait EvidenceService {
     /// Ingests source records as evidence and customer facts.
     fn ingest(&self, cmd: IngestSourceRecords) -> Result<Vec<EvidenceId>, AppError>;
-    /// Verifies an evidence record and returns its view. `as_party` is the caller (NFR-09).
+    /// Read-only view of an evidence record (`GET /v1/evidence/{id}`, D-49.20); changes nothing. State is
+    /// evaluated lazily at read time (D-03). `as_party` is the caller (NFR-09).
+    fn evidence(&self, id: EvidenceId, as_party: ParticipantId) -> Result<EvidenceView, AppError>;
+    /// Verifies an evidence record against its stored proof, records the outcome and returns its view.
+    /// Has side effects, so it is not behind a GET. `as_party` is the caller (NFR-09).
     fn verify(&self, id: EvidenceId, as_party: ParticipantId) -> Result<EvidenceView, AppError>;
 }
 
@@ -50,8 +54,9 @@ pub trait RegistryService {
     fn open_intent(&self, cmd: OpenRegistrationIntent) -> Result<IntentToken, AppError>;
     /// Registers a tag; duplicate tags are rejected with `AppError::Registry` (D-30).
     fn register(&self, cmd: Register) -> Result<RegistrationReceipt, AppError>;
-    /// Recomputes duplicates and anchor consistency from the public log at `at` (FR-REG-10).
-    fn audit(&self, at: TreeSize) -> Result<AuditReport, AppError>;
+    /// Recomputes duplicates and anchor consistency from the public log of `program` at `at`
+    /// (FR-REG-10, D-49.16).
+    fn audit(&self, program: ProgramId, at: TreeSize) -> Result<AuditReport, AppError>;
     /// Inclusion proof of a leaf at a size (FR-REG-08, FR-API-01 "log proofs").
     fn inclusion(
         &self,

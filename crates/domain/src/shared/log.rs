@@ -1,6 +1,8 @@
 //! Tag log value objects shared by Registry, Financing and Reconciliation (SRS 3.2 TagLog; FR-REG-07,
 //! FR-REG-08, D-04, D-07, D-30). Defined in `shared` because contexts may not import each other.
 
+use serde::{Deserialize, Serialize};
+
 use super::{
     DomainError, Ed25519Signature, KeyEpoch, LeafIndex, LeafType, MerkleRoot, NodeHash, Tag,
     TreeSize,
@@ -58,7 +60,15 @@ impl Leaf {
         todo!("L2b: FR-REG-07 (D-37)")
     }
 
-    /// The bytes the factor signs: `LEAF_SIGNATURE_DOMAIN` followed by the fields before the signature
+    /// The message a factor signs for a leaf that does not exist yet: `LEAF_SIGNATURE_DOMAIN` followed by
+    /// `tag || epoch || type || ref_index` (D-07, D-31, D-37). The `Signer` port signs exactly these bytes
+    /// (D-42); a release leaf cannot be pre-signed because `ref_index` is the leaf index of the
+    /// registration, unknown until it is appended.
+    pub fn signing_message(_tag: &Tag, _leaf_type: LeafType, _ref_index: LeafIndex) -> Vec<u8> {
+        todo!("L2b: FR-REG-07 (D-07, D-31, D-37)")
+    }
+
+    /// The bytes the factor signed for this leaf: [`Leaf::signing_message`] of its own fields
     /// (D-07, D-31).
     pub fn signing_bytes(&self) -> Vec<u8> {
         todo!("L2b: FR-REG-07 (D-07, D-31)")
@@ -71,7 +81,7 @@ impl Leaf {
 }
 
 /// RFC 9162 inclusion proof of `leaf_index` in the tree of size `tree_size` (FR-REG-08).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InclusionProof {
     /// Index of the proven leaf.
     pub leaf_index: LeafIndex,
@@ -82,7 +92,7 @@ pub struct InclusionProof {
 }
 
 /// RFC 9162 consistency proof between two tree sizes (FR-REG-08, I6).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConsistencyProof {
     /// Older size.
     pub old_size: TreeSize,
@@ -96,7 +106,7 @@ pub struct ConsistencyProof {
 /// `RegistryService::register`). `Purchase::mark_registered` and `Purchase::activate` take it; it can only
 /// be built by the Registry after the inclusion proof verified (I3), so holding one means the registration
 /// is in the log (D-03, D-22).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegistrationReceipt {
     tag: Tag,
     leaf_index: LeafIndex,

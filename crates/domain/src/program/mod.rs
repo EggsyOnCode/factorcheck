@@ -2,8 +2,8 @@
 //! profile versions and the current key epoch. Lane L2a implements.
 
 use crate::shared::{
-    CustomerId, DomainError, FactorPseudonym, KeyEpoch, ParticipantId, ParticipantRole, ProgramId,
-    ProgramTerms,
+    CustomerId, DomainError, Ed25519PublicKey, FactorPseudonym, KeyEpoch, ParticipantId,
+    ParticipantRole, ProgramId, ProgramTerms,
 };
 use std::collections::BTreeMap;
 
@@ -43,6 +43,10 @@ pub struct Member {
     pub role: ParticipantRole,
     /// Opaque per-program pseudonym; present for factors only (SRS 3.3).
     pub pseudonym: Option<FactorPseudonym>,
+    /// The factor's per-program pseudonym public key, the key leaf and intent signatures verify against
+    /// (FR-REG-07 "program pseudonym key"). Distinct from the participant's request-signing key; present
+    /// exactly when `pseudonym` is (D-49.17).
+    pub pseudonym_key: Option<Ed25519PublicKey>,
 }
 
 /// Program aggregate: terms, participants, normalization profile versions, current key epoch (SRS 3.2).
@@ -97,12 +101,14 @@ impl Program {
         self.version
     }
 
-    /// Adds a member; a factor carries its program pseudonym.
+    /// Adds a member; a factor carries its program pseudonym and the matching pseudonym public key
+    /// (D-49.17).
     pub fn add_member(
         &mut self,
         _participant: ParticipantId,
         _role: ParticipantRole,
         _pseudonym: Option<FactorPseudonym>,
+        _pseudonym_key: Option<Ed25519PublicKey>,
     ) -> Result<(), ProgramError> {
         todo!("L2a: SRS 3.2 Program")
     }

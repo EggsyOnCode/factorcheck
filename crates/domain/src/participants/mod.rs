@@ -38,8 +38,8 @@ pub struct Participant {
 }
 
 impl Participant {
-    /// Registers a participant. `signing_key` is the ed25519 key used for request signatures and, for
-    /// factors, the leaf signatures under the program pseudonym key (D-07, D-12). `anchor_address` is the
+    /// Registers a participant. `signing_key` is the ed25519 key used for request signatures only; a factor's leaf and intent
+    /// signatures use a separate per-program pseudonym key held in `Program` membership (D-49.17, D-07, D-12). `anchor_address` is the
     /// secp256k1 anchor-signing address of an operator (D-09).
     pub fn register(
         _id: ParticipantId,

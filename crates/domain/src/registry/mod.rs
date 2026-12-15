@@ -105,7 +105,7 @@ impl Registration {
 
 /// TagLog aggregate: one per program (SRS 3.2). It holds the registration index needed to enforce I4; the
 /// leaves and the tree live in the `TagLogStore` adapter. State is rebuilt with [`TagLog::replay`] from the
-/// stored leaves (PROVISIONAL D-49.3 adds `TagLogStore::head` and `root_at` so the app can detect drift).
+/// stored leaves (D-49.3 adds `TagLogStore::head` and `root_at` so the app can detect drift).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagLog {
     program_id: ProgramId,
@@ -227,7 +227,7 @@ pub fn merkle_root(_leaf_hashes: &[NodeHash]) -> MerkleRoot {
 }
 
 /// What `factorcheck log audit` recomputes from the public log alone (FR-REG-10).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AuditFindings {
     /// Size audited.
     pub size: TreeSize,

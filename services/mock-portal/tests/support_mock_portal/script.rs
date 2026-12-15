@@ -37,6 +37,10 @@ fn support_certs_script_uses_gen_certs_bin_and_certs_dir_and_is_repeatable() {
 
 #[test]
 fn support_certs_script_fails_loudly_when_the_generator_fails_or_is_missing() {
+    assert!(
+        root().join("scripts/certs.sh").is_file(),
+        "scripts/certs.sh must exist"
+    );
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("script-bad-{}", std::process::id()));
     assert!(!run_script(&dir, "/nonexistent/gen-certs").status.success());

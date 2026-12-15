@@ -1,18 +1,30 @@
 //! HTTP adapter of FactorCheck (FR-API-01, FR-API-03, NFR-09; D-12, D-30, D-31; `docs/api.md`).
 //!
-//! TEST-AUTHOR SCAFFOLD (D-s4-l4b-1): the shapes below are what the red tests compile against; every body is
-//! `todo!()`. Lane L4b's implementer replaces the bodies, may add modules and private state, and keeps the
-//! public names `HttpRequest`, `HttpResponse`, `Services`, `MetricsExposition`, `Api`, `Api::new`,
-//! `Api::handle`, `request_signing_message` and `status_for_code`.
-//!
 //! Transport-free like `factorcheck_operator::http::handle` (D-s2-l2c-6): `Api::handle` turns one request into
 //! one response; a thin server loop (std `TcpListener`, no framework) lives outside the tested surface.
 
 use factorcheck_app::{
     EvidenceService, FinancingService, ProgramService, ReconciliationService, RegistryService,
 };
-use factorcheck_ports::{Clock, MetricsSink, NonceCache, ParticipantKeys, TagLogStore};
-use std::sync::Arc;
+use factorcheck_domain::shared::REQUEST_SIGNATURE_DOMAIN;
+use factorcheck_ports::{
+    AppError, Clock, Metric, MetricsSink, NonceCache, ParticipantKeys, TagLogStore,
+};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+mod auth;
+mod dispatch;
+mod errors;
+mod routes;
+
+use auth::{authenticate, hex, KeySource};
+use dispatch::{Call, Fail, Outcome, Params, RegisterParticipantBody};
+use errors::{error_response, json_response};
+use routes::{resolve, Resolution, RouteDef, RouteId};
+
+pub use errors::status_for_code;
 
 /// One HTTP request as the transport hands it over.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,8 +99,44 @@ pub trait MetricsExposition: Send + Sync {
     fn render(&self) -> String;
 }
 
+/// A stored response of a first-time mutating request (FR-API-03).
+struct Stored {
+    request_hash: [u8; 32],
+    response: HttpResponse,
+}
+
 /// The HTTP API over the use cases.
-pub struct Api {}
+pub struct Api {
+    services: Arc<dyn Services>,
+    keys: Arc<dyn ParticipantKeys + Send + Sync>,
+    tag_log: Arc<dyn TagLogStore + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
+    nonces: Arc<dyn NonceCache + Send + Sync>,
+    metrics: Arc<dyn MetricsSink + Send + Sync>,
+    exposition: Arc<dyn MetricsExposition>,
+    /// (participant, idempotency key) to the first request's hash and response (D-s4-l4b-2).
+    idempotency: Mutex<BTreeMap<([u8; 16], String), Stored>>,
+}
+
+/// Hash of what makes two requests "the same" for idempotency: method, target and body, length-delimited.
+fn request_hash(req: &HttpRequest) -> [u8; 32] {
+    let mut h = Sha256::new();
+    for part in [req.method.as_bytes(), req.target.as_bytes(), &req.body] {
+        h.update((part.len() as u64).to_be_bytes());
+        h.update(part);
+    }
+    h.finalize().into()
+}
+
+/// 1 to 128 printable ASCII bytes.
+fn valid_idempotency_key(key: &str) -> bool {
+    (1..=128).contains(&key.len()) && key.bytes().all(|b| (0x20..=0x7e).contains(&b))
+}
+
+/// Retryable or server-side failures are not stored: a repeat must be able to run again.
+fn storable(status: u16) -> bool {
+    status < 500 && status != 429
+}
 
 impl Api {
     /// Builds the API. `keys` resolves request-signing keys (NFR-09); `tag_log` serves the public log routes;
@@ -103,14 +151,171 @@ impl Api {
         metrics: Arc<dyn MetricsSink + Send + Sync>,
         exposition: Arc<dyn MetricsExposition>,
     ) -> Api {
-        let _ = (services, keys, tag_log, clock, nonces, metrics, exposition);
-        todo!("L4b")
+        Api {
+            services,
+            keys,
+            tag_log,
+            clock,
+            nonces,
+            metrics,
+            exposition,
+            idempotency: Mutex::new(BTreeMap::new()),
+        }
     }
 
     /// Authenticates, checks idempotency, routes, calls the use case and maps the result (`docs/api.md`).
     pub fn handle(&self, request: HttpRequest) -> HttpResponse {
-        let _ = request;
-        todo!("L4b")
+        let (path, query) = request
+            .target
+            .split_once('?')
+            .unwrap_or((request.target.as_str(), ""));
+        let (template, response) = match resolve(&request.method, path) {
+            Resolution::NoPath => ("unmatched", error_response(&AppError::NotFound)),
+            Resolution::WrongMethod(params) => {
+                let err = if dispatch::ids_valid(&params) {
+                    AppError::NotFound
+                } else {
+                    AppError::InvalidRequest
+                };
+                ("unmatched", error_response(&err))
+            }
+            Resolution::Found(def, params) => (
+                def.template,
+                self.serve(def, Params(params), &request, query),
+            ),
+        };
+        let method = match request.method.as_str() {
+            m @ ("GET" | "POST") => m,
+            _ => "OTHER",
+        };
+        let status = response.status.to_string();
+        self.metrics.increment(
+            Metric::HttpRequests,
+            &[("method", method), ("route", template), ("status", &status)],
+            1,
+        );
+        response
+    }
+
+    fn serve(
+        &self,
+        def: &RouteDef,
+        params: Params,
+        req: &HttpRequest,
+        query: &str,
+    ) -> HttpResponse {
+        if def.public {
+            return self.finish(self.public(def.id, &params, query));
+        }
+        let keys = if def.id == RouteId::RegisterParticipant {
+            match serde_json::from_slice::<RegisterParticipantBody>(&req.body) {
+                Ok(b) => KeySource::Body(b.signing_key),
+                Err(_) => return error_response(&AppError::Unauthenticated),
+            }
+        } else {
+            KeySource::Registry(self.keys.as_ref())
+        };
+        let actor = match authenticate(req, keys, self.clock.as_ref(), self.nonces.as_ref()) {
+            Ok(actor) => actor,
+            Err(e) => return error_response(&e),
+        };
+        let mut key = "";
+        if def.method == "POST" {
+            key = req.header("Idempotency-Key").unwrap_or("");
+            if !valid_idempotency_key(key) {
+                return error_response(&AppError::InvalidRequest);
+            }
+            let hash = request_hash(req);
+            let slot = (*actor.as_bytes(), key.to_string());
+            if let Some(stored) = self.stored(&slot) {
+                if stored.request_hash != hash {
+                    return error_response(&AppError::IdempotencyKeyReuse);
+                }
+                self.metrics.increment(Metric::IdempotentReplays, &[], 1);
+                let mut response = stored.response;
+                response
+                    .headers
+                    .push(("Idempotent-Replay".to_string(), "true".to_string()));
+                return response;
+            }
+            let call = Call {
+                services: self.services.as_ref(),
+                actor,
+                key,
+                params,
+                raw_body: &req.body,
+            };
+            let response = self.finish(dispatch::run_protected(def.id, &call));
+            if storable(response.status) && response.status != 400 {
+                self.remember(slot, hash, &response);
+            }
+            return response;
+        }
+        let call = Call {
+            services: self.services.as_ref(),
+            actor,
+            key,
+            params,
+            raw_body: &req.body,
+        };
+        self.finish(dispatch::run_protected(def.id, &call))
+    }
+
+    fn public(&self, id: RouteId, params: &Params, query: &str) -> Result<Outcome, Fail> {
+        if id == RouteId::Metrics {
+            return Ok(Outcome {
+                status: 200,
+                body: None,
+            });
+        }
+        dispatch::run_public(
+            id,
+            self.services.as_ref(),
+            self.tag_log.as_ref(),
+            params,
+            query,
+        )
+    }
+
+    /// Renders an outcome; `/metrics` is the one plain-text body.
+    fn finish(&self, result: Result<Outcome, Fail>) -> HttpResponse {
+        match result {
+            Ok(Outcome { status, body: None }) if status == 200 => HttpResponse {
+                status,
+                headers: vec![(
+                    "Content-Type".to_string(),
+                    "text/plain; version=0.0.4; charset=utf-8".to_string(),
+                )],
+                body: self.exposition.render().into_bytes(),
+            },
+            Ok(Outcome { status, body: None }) => HttpResponse {
+                status,
+                headers: Vec::new(),
+                body: Vec::new(),
+            },
+            Ok(Outcome {
+                status,
+                body: Some(value),
+            }) => json_response(status, &value),
+            Err(Fail::Invalid) => error_response(&AppError::InvalidRequest),
+            Err(Fail::App(e)) => error_response(&e),
+        }
+    }
+
+    fn stored(&self, slot: &([u8; 16], String)) -> Option<Stored> {
+        let map = self.idempotency.lock().unwrap_or_else(|p| p.into_inner());
+        map.get(slot).map(|s| Stored {
+            request_hash: s.request_hash,
+            response: s.response.clone(),
+        })
+    }
+
+    fn remember(&self, slot: ([u8; 16], String), request_hash: [u8; 32], response: &HttpResponse) {
+        let mut map = self.idempotency.lock().unwrap_or_else(|p| p.into_inner());
+        map.entry(slot).or_insert(Stored {
+            request_hash,
+            response: response.clone(),
+        });
     }
 }
 
@@ -125,13 +330,16 @@ pub fn request_signing_message(
     nonce: &str,
     idempotency_key: Option<&str>,
 ) -> Vec<u8> {
-    let _ = (method, target, body, timestamp, nonce, idempotency_key);
-    todo!("L4b")
-}
-
-/// The transport mapping table of `docs/api.md` section 6: HTTP status of an error code, `None` for a code
-/// that is not in the table (the adapter then answers 500 `port.internal`).
-pub fn status_for_code(code: &str) -> Option<u16> {
-    let _ = code;
-    todo!("L4b")
+    let digest = hex(&Sha256::digest(body));
+    [
+        REQUEST_SIGNATURE_DOMAIN,
+        method,
+        target,
+        &digest,
+        timestamp,
+        nonce,
+        idempotency_key.unwrap_or(""),
+    ]
+    .join("\n")
+    .into_bytes()
 }

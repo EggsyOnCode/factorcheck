@@ -272,15 +272,3 @@ Consequences: FR-ALR-02, `Alert` DTO.
 Context: D-04 needs a component to reject the append. Detection is a business rule (I4), and SRS 7.3 forbids business rules in adapters. The earlier provisional text put it in the `taglog` adapter.
 Decision: detection lives in the domain `TagLog` aggregate (`Append` and `ActiveFor`), run by the app inside the per-program serialized append (NFR-06). The `taglog` adapter only stores leaves and serves proofs. The domain returns a registry error carrying the winning leaf index and the tree size at rejection; the app builds the DuplicateDetected event with `now` from the Clock. A replay of a rejected append (same idempotency key, NFR-07) returns the same rejection and writes no leaf. The winning factor receives the attempt time (D-04).
 Consequences: the Stage 0 freeze item "`TagLogStore::append` error variant carrying the winning leaf index" (D-04) becomes a domain registry error; `TagLogStore` has no duplicate variant. Lanes L2b and L4a updated in `docs/plan.md`.
-
-## D-32: Key-preimage separator after the prefix  (PROVISIONAL)
-Context: FR-INV-03 as written is SHA-256("factorcheck/v1" ‖ customer_id ‖ 0x1f ‖ norm(po_no) ‖ 0x1f ‖ norm(customer_invoice_ref)): no 0x1f between the prefix and customer_id. The S0c brief writes it with 0x1f after the prefix as well. D-02 pins only the customer_id encoding (kind byte E or D plus 9 ASCII digits). The two layouts give different digests. Also unpinned: string encoding of the prefix and normalized fields (assumed UTF-8, no terminator).
-Decision (proposed): follow the SRS text literally, with no separator between prefix and customer_id; the fixed-length customer_id (10 bytes) makes that unambiguous. Fields are UTF-8 bytes.
-Consequences: key-derivation vectors (testdata/vectors) are not produced until the user confirms the layout. Blocks lane L1a vector tests.
-Open owner question: confirm layout (A) prefix ‖ customer_id ‖ 0x1f ‖ po ‖ 0x1f ‖ ref, or (B) prefix ‖ 0x1f ‖ customer_id ‖ 0x1f ‖ po ‖ 0x1f ‖ ref.
-
-## D-33: Leaf wire integer endianness and type byte values  (PROVISIONAL)
-Context: D-07 and FR-REG-07 give the leaf as {tag[32], epoch u32, type u8, ref_index u64, sig[64]} but do not state the byte order of epoch and ref_index, nor the numeric values of type (register, release).
-Decision (proposed): big-endian (network order) for epoch and ref_index; type 0x01 = register, 0x02 = release; register leaves carry ref_index 0 (D-07). Signed message is "factorcheck/leaf/v1" (ASCII) ‖ tag ‖ epoch ‖ type ‖ ref_index; leaf is the 109-byte concatenation with sig appended.
-Consequences: leaf-signature vectors are not produced until confirmed. Blocks lane L2b leaf tests and the wire doc under docs/wire/.
-Open owner question: confirm endianness and type values.

@@ -4,3 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+
+[[bin]]
+name = "factorcheck-notary"
+path = "src/main.rs"
+
+[dev-dependencies]
+ed25519-dalek = "2"

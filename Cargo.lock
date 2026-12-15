@@ -677,6 +677,9 @@ dependencies = [
 [[package]]
 name = "factorcheck-notary"
 version = "0.0.0"
+dependencies = [
+ "ed25519-dalek",
+]
 
 [[package]]
 name = "factorcheck-operator"
@@ -758,6 +761,17 @@ dependencies = [
 [[package]]
 name = "factorcheck-src-portal"
 version = "0.0.0"
+dependencies = [
+ "ed25519-dalek",
+ "factorcheck-domain",
+ "factorcheck-mock-cxml-network",
+ "factorcheck-mock-portal",
+ "factorcheck-notary",
+ "factorcheck-ports",
+ "factorcheck-src-cxml",
+ "factorcheck-zktls",
+ "sha2",
+]
 
 [[package]]
 name = "factorcheck-src-ubl"
@@ -825,6 +839,15 @@ dependencies = [
 [[package]]
 name = "factorcheck-zktls"
 version = "0.0.0"
+dependencies = [
+ "ed25519-dalek",
+ "factorcheck-domain",
+ "factorcheck-mock-portal",
+ "factorcheck-notary",
+ "factorcheck-ports",
+ "proptest",
+ "sha2",
+]
 
 [[package]]
 name = "fastrand"

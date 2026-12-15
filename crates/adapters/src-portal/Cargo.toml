@@ -4,3 +4,19 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+
+[dependencies]
+factorcheck-domain = { path = "../../domain" }
+factorcheck-ports = { path = "../../ports" }
+factorcheck-zktls = { path = "../zktls" }
+
+[dev-dependencies]
+factorcheck-domain = { path = "../../domain" }
+factorcheck-ports = { path = "../../ports" }
+factorcheck-zktls = { path = "../zktls" }
+factorcheck-src-cxml = { path = "../src-cxml" }
+factorcheck-notary = { path = "../../../services/notary" }
+factorcheck-mock-portal = { path = "../../../services/mock-portal" }
+factorcheck-mock-cxml-network = { path = "../../../services/mock-cxml-network" }
+ed25519-dalek = "2"
+sha2 = "0.10"

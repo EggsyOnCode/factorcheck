@@ -4,3 +4,16 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+
+[dependencies]
+factorcheck-domain = { path = "../../domain" }
+factorcheck-ports = { path = "../../ports" }
+
+[dev-dependencies]
+factorcheck-domain = { path = "../../domain" }
+factorcheck-ports = { path = "../../ports" }
+factorcheck-notary = { path = "../../../services/notary" }
+factorcheck-mock-portal = { path = "../../../services/mock-portal" }
+ed25519-dalek = "2"
+proptest = "1"
+sha2 = "0.10"

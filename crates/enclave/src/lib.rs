@@ -1,19 +1,28 @@
 //! Reconciliation enclave engine (SRS 6.1, 7.2; FR-REC-01, FR-REC-03 to FR-REC-10; D-41, D-43, D-44, D-45).
 //!
-//! L3c API SKELETON written by the test author so the red tests compile. Every body that carries behaviour is
-//! `todo!`; the implementer replaces them and may add private items and dependencies, but keeps these public
-//! signatures unless a test is changed through a `red-fix:` commit (see docs/decisions.md D-s3-l3c-1 to
-//! D-s3-l3c-6).
+//! Public signatures are those written with the tests (docs/decisions.md D-s3-l3c-1 to D-s3-l3c-8).
 //!
 //! The crate depends on the domain and `voprf-threshold` only (SRS 6.3 rule 4): it has no `ports` types. The
 //! simenclave adapter maps these types to the `ReconciliationEnclave` port.
 #![forbid(unsafe_code)]
 
-use ed25519_dalek::SigningKey;
-use factorcheck_domain::reconciliation::{EvidenceVerification, ResultDigest, RunParams};
-use factorcheck_domain::shared::{Instant, KeyEpoch, Nonce, ParticipantId, RunId};
-use factorcheck_voprf_threshold::ShareEvaluation;
+mod json;
+
+use ed25519_dalek::{Signer, SigningKey};
+use factorcheck_domain::reconciliation::{
+    evaluate, EvidenceVerification, FactorInput, ResultDigest, RunParams, SupplierInput,
+};
+use factorcheck_domain::shared::{
+    Instant, InvoiceKey, KeyEpoch, Nonce, ParticipantId, RunId, Tag,
+    ATTESTATION_USER_DATA_DOMAIN, ENCLAVE_INTENT_SIGNATURE_DOMAIN, RUN_OUTPUT_SIGNATURE_DOMAIN,
+    SEALED_INPUT_INFO, SEALED_OUTPUT_INFO,
+};
+use factorcheck_voprf_threshold::{
+    combine_and_finalize, verify_share, Client, ShareEvaluation, VerifiedShare,
+};
 use rand_core::{CryptoRng, RngCore};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Output of one HPKE sealing call (D-41, D-45).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +221,43 @@ pub struct Engine<S, O, V, P, R> {
     signing_key: SigningKey,
     hpke_public_key: [u8; 32],
     parts: Parts<S, O, V, P, R>,
+    runs: BTreeMap<RunId, RunState>,
+}
+
+/// Everything the engine holds for one run.
+#[derive(Default)]
+struct RunState {
+    supplier: Option<(SupplierInput, [u8; 32])>,
+    factors: BTreeMap<ParticipantId, (FactorInput, [u8; 32])>,
+    intent: Option<RunIntent>,
+    /// Tags derived so far; kept so a retry after a later failure spends no further operator quota.
+    tags: Option<BTreeMap<InvoiceKey, Tag>>,
+    /// The finished result; a repeated `compute` returns it unchanged (FR-REC-10).
+    result: Option<ComputedRun>,
+}
+
+impl RunState {
+    fn has_submitted(&self, who: &ParticipantId) -> bool {
+        self.factors.contains_key(who)
+            || self
+                .supplier
+                .as_ref()
+                .is_some_and(|(input, _)| &input.participant == who)
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn aad_input(run: &RunId, from: &ParticipantId, kind: InputKind) -> Vec<u8> {
+    let mut aad = run.as_bytes().to_vec();
+    aad.extend_from_slice(from.as_bytes());
+    aad.push(match kind {
+        InputKind::FactorBook => 0x01,
+        InputKind::SupplierFacts => 0x02,
+    });
+    aad
 }
 
 impl<S, O, V, P, R> Engine<S, O, V, P, R>
@@ -234,6 +280,7 @@ where
             signing_key,
             hpke_public_key,
             parts,
+            runs: BTreeMap::new(),
         }
     }
 
@@ -254,37 +301,245 @@ where
 
     /// The simulated attestation document: canonical JSON per `docs/wire/sealed-input.md` (D-49.12).
     pub fn attestation_document(&self) -> Vec<u8> {
-        todo!("L3c: FR-REC-09, D-49.12")
+        let signing = self.signing_public_key();
+        let mut message = ATTESTATION_USER_DATA_DOMAIN.as_bytes().to_vec();
+        message.extend_from_slice(&self.hpke_public_key);
+        message.extend_from_slice(&signing);
+        let signature = self.signing_key.sign(&message).to_bytes();
+        format!(
+            "{{\"hpke_public_key\":\"{}\",\"kind\":\"simulated\",\"signature\":\"{}\",\"signing_public_key\":\"{}\"}}",
+            hex(&self.hpke_public_key),
+            hex(&signature),
+            hex(&signing)
+        )
+        .into_bytes()
     }
 
-    /// Accepts one sealed input (FR-REC-01).
+    /// Accepts one sealed input (FR-REC-01). The plaintext must be the canonical JSON of `kind`, name the
+    /// envelope's run and sender, and be the sender's first accepted input for the run; a rejected input
+    /// leaves the sender's slot free. A run that already has a result takes no further input.
     pub fn submit(
         &mut self,
-        _run: RunId,
-        _from: ParticipantId,
-        _reply_key: [u8; 32],
-        _kind: InputKind,
-        _enc: &[u8],
-        _ciphertext: &[u8],
+        run: RunId,
+        from: ParticipantId,
+        reply_key: [u8; 32],
+        kind: InputKind,
+        enc: &[u8],
+        ciphertext: &[u8],
     ) -> Result<(), EnclaveError> {
-        let _ = (&self.parts.opener, &self.parts.verifier);
-        todo!("L3c: FR-REC-01")
+        let state = self.runs.entry(run).or_default();
+        if state.has_submitted(&from) || state.result.is_some() {
+            return Err(EnclaveError::AlreadySubmitted);
+        }
+        let plaintext = self
+            .parts
+            .opener
+            .open(
+                SEALED_INPUT_INFO.as_bytes(),
+                &aad_input(&run, &from, kind),
+                enc,
+                ciphertext,
+            )
+            .map_err(|_| EnclaveError::Decrypt)?;
+        match kind {
+            InputKind::FactorBook => {
+                let input: FactorInput =
+                    json::from_slice(&plaintext).map_err(|_| EnclaveError::MalformedInput)?;
+                if input.run_id != run || input.participant != from {
+                    return Err(EnclaveError::InputMismatch);
+                }
+                state.factors.insert(from, (input, reply_key));
+            }
+            InputKind::SupplierFacts => {
+                let input: SupplierInput =
+                    json::from_slice(&plaintext).map_err(|_| EnclaveError::MalformedInput)?;
+                if input.run_id != run || input.participant != from {
+                    return Err(EnclaveError::InputMismatch);
+                }
+                state.supplier = Some((input, reply_key));
+            }
+        }
+        Ok(())
     }
 
-    /// Signs the run intent and remembers it for `compute` (D-43, FR-REC-04).
+    /// Signs the run intent and remembers it for `compute` (D-43, FR-REC-04). A later call for the same run
+    /// replaces the earlier intent.
     pub fn run_intent(
         &mut self,
-        _run: RunId,
-        _declared_invoices: u32,
-        _expiry: Instant,
-        _nonce: Nonce,
+        run: RunId,
+        declared_invoices: u32,
+        expiry: Instant,
+        nonce: Nonce,
     ) -> Result<RunIntent, EnclaveError> {
-        todo!("L3c: FR-REC-04, D-43")
+        let enclave_key = self.signing_public_key();
+        let mut message = ENCLAVE_INTENT_SIGNATURE_DOMAIN.as_bytes().to_vec();
+        message.extend_from_slice(run.as_bytes());
+        message.extend_from_slice(&declared_invoices.to_be_bytes());
+        message.extend_from_slice(&expiry.millis().to_be_bytes());
+        message.extend_from_slice(nonce.as_bytes());
+        message.extend_from_slice(&enclave_key);
+        let intent = RunIntent {
+            run_id: run,
+            declared_invoices,
+            expiry,
+            nonce,
+            enclave_key,
+            signature: self.signing_key.sign(&message).to_bytes(),
+        };
+        self.runs.entry(run).or_default().intent = Some(intent.clone());
+        Ok(intent)
     }
 
     /// Computes the run: tag join, evaluation, signing and per-recipient sealing (FR-REC-04 to FR-REC-10).
-    pub fn compute(&mut self, _run: RunId) -> Result<ComputedRun, EnclaveError> {
-        let _ = (&self.parts.sealer, &self.parts.proxy, &mut self.parts.rng);
-        todo!("L3c: FR-REC-04 to FR-REC-10, D-45")
+    /// The result is kept; computing again returns it without new operator calls.
+    pub fn compute(&mut self, run: RunId) -> Result<ComputedRun, EnclaveError> {
+        let state = self.runs.get(&run).ok_or(EnclaveError::NoRunIntent)?;
+        if let Some(done) = &state.result {
+            return Ok(done.clone());
+        }
+        let intent = state.intent.clone().ok_or(EnclaveError::NoRunIntent)?;
+        let (supplier, _) = state
+            .supplier
+            .clone()
+            .ok_or(EnclaveError::MissingSupplierInput)?;
+        let tags = match state.tags.clone() {
+            Some(tags) => tags,
+            None => {
+                let tags = self.derive_tags(&supplier, &intent)?;
+                self.runs.entry(run).or_default().tags = Some(tags.clone());
+                tags
+            }
+        };
+        let signer = self.signing_public_key();
+        let state = self.runs.entry(run).or_default();
+        let factors: Vec<FactorInput> = state.factors.values().map(|(f, _)| f.clone()).collect();
+        let outputs = evaluate(
+            &self.parts.verifier,
+            &self.config.params,
+            &tags,
+            &supplier,
+            &factors,
+            self.config.simulated,
+        )
+        .map_err(|_| EnclaveError::Evaluation)?;
+
+        let mut sealed = Vec::with_capacity(outputs.len());
+        for output in &outputs {
+            let reply_key = state
+                .reply_key(&output.recipient)
+                .ok_or(EnclaveError::Evaluation)?;
+            let plaintext = output.to_canonical_json();
+            let mut aad = run.as_bytes().to_vec();
+            aad.extend_from_slice(output.recipient.as_bytes());
+            let envelope = self
+                .parts
+                .sealer
+                .seal(&reply_key, SEALED_OUTPUT_INFO.as_bytes(), &aad, &plaintext)
+                .map_err(|_| EnclaveError::Seal)?;
+            let digest: [u8; 32] = Sha256::digest(&plaintext).into();
+            let mut message = RUN_OUTPUT_SIGNATURE_DOMAIN.as_bytes().to_vec();
+            message.extend_from_slice(&digest);
+            sealed.push(RecipientOutput {
+                recipient: output.recipient,
+                enc: envelope.enc,
+                ciphertext: envelope.ciphertext,
+                digest: ResultDigest::from_bytes(digest),
+                signature: self.signing_key.sign(&message).to_bytes(),
+            });
+        }
+        let computed = ComputedRun {
+            run_id: run,
+            signer,
+            simulated: self.config.simulated,
+            outputs: sealed,
+        };
+        state.result = Some(computed.clone());
+        Ok(computed)
+    }
+
+    /// Derives the tag of every distinct invoice key of the supplier through the operators (FR-REC-04): one
+    /// blinding per key, operators asked in order until the threshold of DLEQ-verified shares is reached.
+    fn derive_tags(
+        &mut self,
+        supplier: &SupplierInput,
+        intent: &RunIntent,
+    ) -> Result<BTreeMap<InvoiceKey, Tag>, EnclaveError> {
+        let keys: BTreeSet<InvoiceKey> = supplier
+            .customers
+            .iter()
+            .flat_map(|c| c.invoices.iter().map(|i| i.invoice_key))
+            .collect();
+        let quota = u32::try_from(keys.len()).map_err(|_| EnclaveError::QuotaTooSmall)?;
+        if intent.declared_invoices < quota {
+            return Err(EnclaveError::QuotaTooSmall);
+        }
+        let mut published: BTreeMap<u8, Result<[u8; 32], ProxyError>> = BTreeMap::new();
+        let mut tags = BTreeMap::new();
+        for key in keys {
+            let input = key.as_bytes();
+            let blinded = Client::blind(input, &mut self.parts.rng)
+                .map_err(|_| EnclaveError::TagDerivation)?;
+            let wire: [u8; 32] = blinded
+                .message
+                .serialize()
+                .as_slice()
+                .try_into()
+                .map_err(|_| EnclaveError::TagDerivation)?;
+            let mut shares: Vec<VerifiedShare> = Vec::new();
+            let mut discarded = false;
+            let mut last_error = None;
+            for &operator in &self.config.operators {
+                if shares.len() >= self.config.threshold {
+                    break;
+                }
+                let epoch = self.config.key_epoch;
+                let proxy = &self.parts.proxy;
+                let published_key = published
+                    .entry(operator)
+                    .or_insert_with(|| proxy.share_public_key(operator, epoch))
+                    .clone();
+                let evaluated = published_key
+                    .and_then(|pk| proxy.evaluate(intent, operator, wire).map(|e| (pk, e)));
+                match evaluated {
+                    Err(error) => last_error = Some(error),
+                    Ok((pk, evaluation)) => {
+                        let verified = if evaluation.operator == operator {
+                            verify_share(input, &blinded.state, &evaluation, &pk).ok()
+                        } else {
+                            None
+                        };
+                        match verified {
+                            Some(share) => shares.push(share),
+                            None => discarded = true,
+                        }
+                    }
+                }
+            }
+            if shares.len() < self.config.threshold {
+                return Err(match (discarded, last_error) {
+                    (false, Some(error)) => EnclaveError::Operators(error),
+                    _ => EnclaveError::TagDerivation,
+                });
+            }
+            let output = combine_and_finalize(input, &blinded.state, &shares, self.config.threshold)
+                .map_err(|_| EnclaveError::TagDerivation)?;
+            let mut value = [0u8; 32];
+            value.copy_from_slice(&output[..32]);
+            tags.insert(key, Tag::new(value, self.config.key_epoch));
+        }
+        Ok(tags)
+    }
+}
+
+impl RunState {
+    fn reply_key(&self, recipient: &ParticipantId) -> Option<[u8; 32]> {
+        match self.factors.get(recipient) {
+            Some((_, key)) => Some(*key),
+            None => self
+                .supplier
+                .as_ref()
+                .filter(|(input, _)| &input.participant == recipient)
+                .map(|(_, key)| *key),
+        }
     }
 }

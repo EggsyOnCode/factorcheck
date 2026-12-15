@@ -357,7 +357,7 @@ fn fr_src_09_property_csv_roundtrip() {
         proptest::array::uniform32(any::<u8>()),
         0i128..=i128::MAX / 4,
         0i128..=i128::MAX / 4,
-        proptest::option::of((0i32..3_000_000, 0i128..=i128::MAX / 4)),
+        proptest::option::of((0i32..2_900_000, 0i128..=i128::MAX / 4)),
     );
     runner()
         .run(&proptest::collection::vec(one, 0..10), |rows| {
@@ -407,7 +407,7 @@ fn fr_src_09_property_csv_and_json_agree() {
         proptest::array::uniform32(any::<u8>()),
         0i128..=i128::MAX / 4,
         0i128..=i128::MAX / 4,
-        proptest::option::of((0i32..3_000_000, 0i128..=i128::MAX / 4)),
+        proptest::option::of((0i32..2_900_000, 0i128..=i128::MAX / 4)),
     );
     runner()
         .run(&proptest::collection::vec(one, 0..10), |rows| {

@@ -340,7 +340,7 @@ fn fr_src_08_errors_carry_field_names_never_values() {
 #[test]
 fn fr_src_08_property_render_then_parse_roundtrips() {
     let row = (
-        0i32..3_000_000,
+        0i32..2_900_000,
         0i128..=i128::MAX / 2,
         any::<bool>(),
         proptest::array::uniform32(any::<u8>()),

@@ -3,6 +3,7 @@
 mod common;
 mod fr_scn_01_recorder;
 mod fr_scn_01_replay;
+mod fr_scn_01_sources;
 mod fr_scn_01_wire;
 mod fr_scn_01_world;
 mod fr_scn_02_loader;

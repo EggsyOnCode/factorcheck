@@ -299,3 +299,51 @@ impl rand_core::RngCore for SeededSealRng {
 }
 
 impl rand_core::CryptoRng for SeededSealRng {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand_core::RngCore;
+
+    #[test]
+    fn fr_scn_04_seal_rng_is_deterministic_per_seed_and_words_are_little_endian() {
+        let mut reference = SeededSealRng([7u8; 32]);
+        let mut bytes = [0u8; 12];
+        reference.fill_bytes(&mut bytes);
+        let mut rng = SeededSealRng([7u8; 32]);
+        assert_eq!(
+            rng.next_u32(),
+            u32::from_le_bytes(bytes[..4].try_into().unwrap())
+        );
+        let mut rng = SeededSealRng([7u8; 32]);
+        assert_eq!(
+            rng.next_u64(),
+            u64::from_le_bytes(bytes[..8].try_into().unwrap())
+        );
+    }
+
+    #[test]
+    fn fr_scn_04_seal_rng_try_fill_matches_fill_and_differs_by_seed() {
+        let mut a = SeededSealRng([1u8; 32]);
+        let mut b = SeededSealRng([1u8; 32]);
+        let mut c = SeededSealRng([2u8; 32]);
+        let (mut x, mut y, mut z) = ([0u8; 70], [0u8; 70], [0u8; 70]);
+        a.fill_bytes(&mut x);
+        b.try_fill_bytes(&mut y).expect("infallible");
+        c.fill_bytes(&mut z);
+        assert_eq!(x, y);
+        assert_ne!(x, z);
+    }
+
+    #[test]
+    fn fr_scn_04_hpke_key_reads_only_a_well_formed_32_byte_key() {
+        let key = "ab".repeat(32);
+        let ok = format!("{{\"hpke_public_key\":\"{key}\"}}");
+        assert_eq!(hpke_key(ok.as_bytes()), Some([0xab; 32]));
+        assert_eq!(hpke_key(b"not json"), None);
+        assert_eq!(hpke_key(b"{}"), None);
+        assert_eq!(hpke_key(b"{\"hpke_public_key\":7}"), None);
+        assert_eq!(hpke_key(b"{\"hpke_public_key\":\"zz\"}"), None);
+        assert_eq!(hpke_key(b"{\"hpke_public_key\":\"abcd\"}"), None);
+    }
+}

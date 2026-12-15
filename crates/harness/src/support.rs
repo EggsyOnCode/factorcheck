@@ -124,3 +124,67 @@ pub(crate) struct NullLogs;
 impl LogSink for NullLogs {
     fn log(&self, _record: LogRecord) {}
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fr_scn_04_seeded_rng_words_are_the_big_endian_stream_prefix() {
+        let mut reference = SeededRng::new("scn-a", "label");
+        let mut bytes = [0u8; 12];
+        reference.fill_bytes(&mut bytes);
+        let mut rng = SeededRng::new("scn-a", "label");
+        assert_eq!(
+            rng.next_u32(),
+            u32::from_be_bytes(bytes[..4].try_into().unwrap())
+        );
+        assert_eq!(
+            rng.next_u64(),
+            u64::from_be_bytes(bytes[4..12].try_into().unwrap())
+        );
+    }
+
+    #[test]
+    fn fr_scn_04_seeded_rng_streams_are_keyed_by_scenario_and_label() {
+        let mut a = SeededRng::new("scn-a", "x");
+        let mut same = SeededRng::new("scn-a", "x");
+        let mut other_label = SeededRng::new("scn-a", "y");
+        let mut other_scenario = SeededRng::new("scn-b", "x");
+        let first = a.bytes32();
+        assert_eq!(first, same.bytes32());
+        assert_ne!(first, other_label.bytes32());
+        assert_ne!(first, other_scenario.bytes32());
+        assert_ne!(first, a.bytes32(), "the stream advances past one block");
+    }
+
+    #[test]
+    fn fr_scn_04_seeded_rng_try_fill_matches_fill() {
+        let mut a = SeededRng::new("scn-a", "t");
+        let mut b = SeededRng::new("scn-a", "t");
+        let mut filled = [0u8; 40];
+        let mut tried = [0u8; 40];
+        a.fill_bytes(&mut filled);
+        b.try_fill_bytes(&mut tried).expect("infallible");
+        assert_eq!(filled, tried);
+    }
+
+    #[test]
+    fn fr_scn_04_harness_clock_is_moved_only_by_set() {
+        let clock = HarnessClock::new(1_000);
+        let clone = clock.clone();
+        assert_eq!(clock.now().millis(), 1_000);
+        clone.set(Instant::from_millis(86_400_000));
+        assert_eq!(clock.instant().millis(), 86_400_000);
+        assert_eq!(Clock::now(&clock).millis(), 86_400_000);
+    }
+
+    #[test]
+    fn fr_scn_04_derive_is_domain_separated_by_kind() {
+        let a: [u8; 16] = derive("kind-a", &[b"x"]);
+        let b: [u8; 16] = derive("kind-b", &[b"x"]);
+        let again: [u8; 16] = derive("kind-a", &[b"x"]);
+        assert_eq!(a, again);
+        assert_ne!(a, b);
+    }
+}

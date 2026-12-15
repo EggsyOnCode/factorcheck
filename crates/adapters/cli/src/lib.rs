@@ -1,16 +1,18 @@
 //! FactorCheck command line (FR-API-02, D-31): the same use cases as the HTTP API plus `prove`, `log audit`,
 //! `enclave verify`, `scenario run <file>` and `bench run`.
 //!
-//! TEST-AUTHOR SCAFFOLD (D-s4-l4c-1): the shapes below are what the red tests compile against; every body is
-//! `todo!()`. Lane L4c's implementer replaces the bodies, adds the clap parser and the command modules, and
-//! keeps the public names `Services`, `Outcome`, `run`, `CliError`, `ScenarioRunner`, `ScenarioReport`,
-//! `Prover`, `ProveRequest`, `BenchRunner`, `BenchRequest` and `NotWired`.
+//! `run` parses the arguments with clap ([`args`]), calls the driving ports or a delegate ([`exec`]) and renders
+//! the result as compact JSON with sorted keys (D-s4-l4c-2). Scenario, prove and bench go through small traits
+//! (D-s4-l4c-1); until their lanes land they answer `cli.not_implemented`.
 
 use factorcheck_app::{
     EvidenceService, FinancingService, ProgramService, ReconciliationService, RegistryService,
 };
 use factorcheck_ports::Clock;
 use std::collections::BTreeMap;
+
+mod args;
+mod exec;
 
 /// Failure reported by a delegate (scenario harness, prover, bench) or by the CLI itself. Rendered on stderr
 /// as the error body of `docs/api.md` section 5: `{"error":{"code":..,"message":..,"details":{}}}`.
@@ -33,8 +35,10 @@ impl CliError {
 
     /// The `cli.not_implemented` error naming the unwired command.
     pub fn not_implemented(command: &str) -> CliError {
-        let _ = command;
-        todo!("L4c: CliError::not_implemented")
+        CliError::new(
+            "cli.not_implemented",
+            &format!("`{command}` is not wired in this build"),
+        )
     }
 }
 
@@ -89,21 +93,21 @@ pub struct NotWired;
 impl ScenarioRunner for NotWired {
     fn run(&self, scenario_yaml: &str) -> Result<ScenarioReport, CliError> {
         let _ = scenario_yaml;
-        todo!("L4c: NotWired scenario")
+        Err(CliError::not_implemented("scenario run"))
     }
 }
 
 impl Prover for NotWired {
     fn prove(&self, request: &ProveRequest) -> Result<String, CliError> {
         let _ = request;
-        todo!("L4c: NotWired prove")
+        Err(CliError::not_implemented("prove"))
     }
 }
 
 impl BenchRunner for NotWired {
     fn run(&self, request: &BenchRequest) -> Result<String, CliError> {
         let _ = request;
-        todo!("L4c: NotWired bench")
+        Err(CliError::not_implemented("bench run"))
     }
 }
 
@@ -143,6 +147,5 @@ pub struct Outcome {
 
 /// Runs one invocation. `args` excludes the program name (`["log", "audit", "--leaves", "f.json"]`).
 pub fn run<S: AsRef<str>>(args: &[S], services: &Services<'_>) -> Outcome {
-    let _ = (args, services);
-    todo!("L4c: run")
+    exec::run(args, services)
 }

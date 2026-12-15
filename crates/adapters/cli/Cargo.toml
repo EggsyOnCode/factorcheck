@@ -7,12 +7,13 @@ publish.workspace = true
 
 [dependencies]
 factorcheck-app = { path = "../../app" }
-factorcheck-ports = { path = "../../ports" }
-
-[dev-dependencies]
 factorcheck-domain = { path = "../../domain" }
-factorcheck-testkit = { path = "../../testkit" }
+factorcheck-ports = { path = "../../ports" }
 factorcheck-enclave-host = { path = "../enclave-host" }
+clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+factorcheck-testkit = { path = "../../testkit" }
 proptest = "1"

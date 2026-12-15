@@ -5,6 +5,16 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-[dev-dependencies]
+[[bin]]
+name = "factorcheck"
+path = "src/main.rs"
+
+[dependencies]
+factorcheck-app = { path = "../../crates/app" }
+factorcheck-cli = { path = "../../crates/adapters/cli" }
+factorcheck-clock = { path = "../../crates/adapters/clock" }
 factorcheck-domain = { path = "../../crates/domain" }
+factorcheck-ports = { path = "../../crates/ports" }
+
+[dev-dependencies]
 serde_json = "1"

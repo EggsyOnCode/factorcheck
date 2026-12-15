@@ -763,3 +763,13 @@ Consequences: all CLI tests.
 Context: FR-REG-10 requires the audit to recompute duplicates from the public log alone; FR-REC-02 verification needs the trust anchor and measurement.
 Decision: `log audit --leaves <file>` takes a JSON array of lowercase-hex 109-byte leaf wire forms and calls the domain `registry::audit` without any service (the public log alone); `log audit --program <hex> --size <n>` instead calls `RegistryService::audit`. Exactly one source is allowed. `enclave verify --doc <file> --root <pem file> --pcr0/--pcr1/--pcr2 <hex> [--accept-simulated] [--now <ms>]` uses `factorcheck-enclave-host`'s `EnclaveAttestationVerifier`; `--now` defaults to the injected `Clock` (D-33); the verifier's error code is reported unchanged.
 Consequences: the implementer adds `factorcheck-enclave-host` and `clap` (cargo deny must pass) to the CLI crate; the archtest adapter rules (D-34) must allow it or the implementer records a decision.
+
+## D-s4-l4c-4: Unknown body fields are rejected by the CLI  (PROVISIONAL)
+Context: D-s4-l4c-1 says unknown fields in a `--file` body are `app.invalid_request`, but the frozen command DTOs of `factorcheck-app` do not carry `deny_unknown_fields` and may not change.
+Decision: the CLI parses the file as a JSON value, deserialises the command from it, serialises the command back and rejects the body when an input top-level key is absent from the serialised command. Nested unknown fields follow the DTO's own serde behaviour.
+Consequences: an optional field that the DTO skips when `None` and that the caller sends as `null` is also rejected; none of the commands skips serialisation today.
+
+## D-s4-l4c-5: Binary composition root without node state  (PROVISIONAL)
+Context: no node composition (stores, signer, config) exists yet, so `bin/factorcheck` cannot build real use-case services. `log audit --leaves`, `enclave verify` and help need none.
+Decision: `bin/factorcheck` wires a private `Detached` stand-in for the five driving ports whose every call returns `AppError::Port(PortError::Unavailable)` (`port.unavailable`, exit 1), a wall clock over `factorcheck-clock` for `--now`, and `NotWired` for scenario, prove and bench (`cli.not_implemented`, exit 1). When the node composition lands, only this file changes. The archtest allows the new `cli -> enclave-host` edge without change (adapters are only barred from `app`).
+Consequences: `bin/factorcheck/src/main.rs` is not listed in `docs/coverage-scope.yaml` (it is wiring with no logic, exercised by the binary tests); `crates/adapters/cli/src/{lib,args,exec}.rs` are.

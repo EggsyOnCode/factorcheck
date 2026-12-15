@@ -132,3 +132,9 @@ files:
     lane: s4-l4a
   - path: crates/domain/src/participants/mod.rs
     lane: s4-l4a
+  - path: crates/adapters/cli/src/lib.rs
+    lane: s4-l4c
+  - path: crates/adapters/cli/src/args.rs
+    lane: s4-l4c
+  - path: crates/adapters/cli/src/exec.rs
+    lane: s4-l4c

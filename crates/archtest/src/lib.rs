@@ -343,6 +343,17 @@ const APPROVED_CRYPTO: &[&str] = &[
     "alloy",
 ];
 
+/// D-51: (package directory, crate) pairs exempt from the unapproved-crypto rule, for every dependency kind.
+/// Scoped per directory, never global; `p384` stays in the registry and out of the approved subset.
+const SCOPED_CRYPTO: &[(&str, &str)] = &[
+    ("crates/adapters/enclave-host", "p384"),
+    ("crates/testkit", "p384"),
+];
+
+fn scoped_crypto(dir: &str, name: &str) -> bool {
+    SCOPED_CRYPTO.contains(&(dir, name))
+}
+
 /// `tlsn` and `alloy` stand for the whole `tlsn-*` / `alloy-*` families.
 fn family_match(list: &[&str], name: &str) -> bool {
     list.iter().any(|e| {
@@ -395,7 +406,10 @@ pub fn check_all(g: &Graph) -> Vec<Violation> {
             if kind == Kind::Normal && dep.dir.as_deref() == Some(TESTKIT) {
                 out.insert(violation(Rule::TestkitDevOnly, &p.name, &dep.name));
             }
-            if dep.dir.is_none() && is_unapproved_crypto(&dep.name) {
+            if dep.dir.is_none()
+                && is_unapproved_crypto(&dep.name)
+                && !scoped_crypto(dir, &dep.name)
+            {
                 out.insert(violation(Rule::CryptoAllowlist, &p.name, &dep.name));
             }
         }

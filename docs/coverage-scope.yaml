@@ -84,3 +84,9 @@ files:
     lane: s3-l3a
   - path: services/mock-ubl-ap/src/main.rs
     lane: s3-l3a
+  - path: crates/adapters/enclave-host/src/attestation/mod.rs
+    lane: s3-l3d
+  - path: crates/adapters/enclave-host/src/attestation/nitro.rs
+    lane: s3-l3d
+  - path: crates/adapters/enclave-host/src/attestation/simulated.rs
+    lane: s3-l3d

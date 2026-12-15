@@ -58,12 +58,12 @@ fn nfr_15_make_ci_runs_fmt_clippy_deny_tests_coverage_forge_archtest() {
 }
 
 #[test]
-fn nfr_15_make_ci_coverage_gate_is_90_percent_on_domain_and_app_only() {
+fn nfr_15_make_ci_whole_crate_coverage_gate_is_90_percent_on_domain_and_app_only() {
     let out = dry("ci");
     let line = out
         .lines()
-        .find(|l| l.contains("llvm-cov"))
-        .expect("llvm-cov line");
+        .find(|l| l.contains("llvm-cov") && l.contains("--fail-under-lines"))
+        .expect("llvm-cov --fail-under-lines line (whole_crate mode, D-39)");
     assert!(line.contains("90"), "{line}");
     assert!(
         line.contains("factorcheck-domain") && line.contains("factorcheck-app"),
@@ -150,25 +150,61 @@ struct Sandbox {
     dir: std::path::PathBuf,
 }
 
+const WHOLE_CRATE: &str = "mode: whole_crate\nfiles: []\n";
+
 impl Sandbox {
-    fn new(tag: &str, domain_src: &str) -> Sandbox {
-        let dir = scratch_dir(&format!("covgate-{tag}"));
+    /// `scope` is the content of docs/coverage-scope.yaml (D-39); `llvm_json`, when given, is what the fake
+    /// `cargo llvm-cov ... --output-path P` writes to P (it may refer to the sandbox as `@ROOT@`).
+    fn new(tag: &str, domain_src: &str, scope: &str, llvm_json: Option<&str>) -> Sandbox {
+        let dir = scratch_dir(&format!("covgate-{tag}"))
+            .canonicalize()
+            .unwrap();
         fs::copy(workspace_root().join("Makefile"), dir.join("Makefile")).unwrap();
         for d in [
             "crates/domain/src",
             "crates/app/src",
             "contracts/test",
             "bin",
+            "scripts",
+            "docs",
         ] {
             fs::create_dir_all(dir.join(d)).unwrap();
         }
+        // the scope script is the thing under test's collaborator: copy it when it exists
+        let script = workspace_root().join("scripts/coverage-scope.sh");
+        if script.exists() {
+            fs::copy(&script, dir.join("scripts/coverage-scope.sh")).unwrap();
+        }
+        fs::write(dir.join("docs/coverage-scope.yaml"), scope).unwrap();
         fs::write(dir.join("crates/domain/src/lib.rs"), domain_src).unwrap();
         fs::write(dir.join("crates/app/src/lib.rs"), "").unwrap();
+        if let Some(j) = llvm_json {
+            fs::write(
+                dir.join("llvm.json"),
+                j.replace("@ROOT@", dir.to_str().unwrap()),
+            )
+            .unwrap();
+        }
         fs::create_dir_all(dir.join("fakebin")).unwrap();
         let fake = dir.join("fakebin/cargo");
+        // fake cargo: records args; `llvm-cov ... --output-path P` writes the fixture JSON to P and succeeds;
+        // `llvm-cov ... --fail-under-lines` fails (stands for coverage under threshold); anything else succeeds.
         fs::write(
             &fake,
-            "#!/bin/sh\necho \"$@\" >> \"$FAKE_CARGO_LOG\"\ncase \"$*\" in *llvm-cov*) exit 1;; esac\nexit 0\n",
+            r#"#!/bin/sh
+echo "$@" >> "$FAKE_CARGO_LOG"
+case "$*" in
+  *llvm-cov*--output-path*)
+    prev=""
+    for a in "$@"; do
+      if [ "$prev" = "--output-path" ]; then mkdir -p "$(dirname "$a")"; cp "$FAKE_LLVM_JSON" "$a"; fi
+      prev="$a"
+    done
+    exit 0 ;;
+  *llvm-cov*--fail-under-lines*) exit 1 ;;
+esac
+exit 0
+"#,
         )
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
@@ -189,6 +225,7 @@ impl Sandbox {
             .current_dir(&self.dir)
             .env("PATH", path)
             .env("FAKE_CARGO_LOG", &log)
+            .env("FAKE_LLVM_JSON", self.dir.join("llvm.json"))
             .output()
             .expect("run make");
         let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -202,14 +239,14 @@ impl Sandbox {
 }
 
 #[test]
-fn nfr_15_coverage_gate_runs_llvm_cov_when_domain_contains_code() {
+fn nfr_15_whole_crate_coverage_gate_runs_llvm_cov_when_domain_contains_code() {
     // ~250 KB of real code lines: far above the pipe buffer, so an early-exiting `grep -q` is guaranteed to
     // make `cat` die of SIGPIPE under `set -o pipefail`.
     let mut src = String::from("// fixture domain crate\n");
     for i in 0..10_000 {
         src.push_str(&format!("pub const FIXTURE_{i:05}: u32 = {i};\n"));
     }
-    let sb = Sandbox::new("code", &src);
+    let sb = Sandbox::new("code", &src, WHOLE_CRATE, None);
     let (ok, out, log) = sb.make_ci();
     assert!(
         log.lines().any(|l| l.contains("llvm-cov") && l.contains("--fail-under-lines 90")),
@@ -226,8 +263,13 @@ fn nfr_15_coverage_gate_runs_llvm_cov_when_domain_contains_code() {
 }
 
 #[test]
-fn nfr_15_coverage_gate_says_so_and_passes_when_domain_and_app_hold_only_comments() {
-    let sb = Sandbox::new("empty", "// only comments\n\n   // and blank lines\n\n");
+fn nfr_15_whole_crate_coverage_gate_says_so_and_passes_when_domain_and_app_hold_only_comments() {
+    let sb = Sandbox::new(
+        "empty",
+        "// only comments\n\n   // and blank lines\n\n",
+        WHOLE_CRATE,
+        None,
+    );
     let (_ok, out, log) = sb.make_ci();
     assert!(
         out.contains("no code yet"),

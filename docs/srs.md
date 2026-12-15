@@ -427,7 +427,7 @@ assay/
 1. crates/domain MUST NOT depend on anything outside std and its allowlist. Context modules may use domain::shared and domain::events, never each other.
 2. Contexts collaborate only through domain events handled in app (for example DuplicateDetected from Registry is handled by a Financing use case).
 3. app MUST NOT depend on adapters; adapters are injected as trait objects or generics in bin.
-4. crates/enclave MUST NOT depend on app, adapters or any networking crate other than the vsock transport. **[AMENDED D-27]** Allowlisted exception: the minimal crypto crate `crates/voprf-threshold`. **[AMENDED D-44]** `crates/enclave` may also depend on the verification-only crates `tlsn-core` and `ed25519-dalek` (FR-REC-03); if `tlsn-core` pulls in a networking crate, the lane halts for the user.
+4. crates/enclave MUST NOT depend on app, adapters or any networking crate other than the vsock transport. **[AMENDED D-27]** Allowlisted exception: the minimal crypto crate `crates/voprf-threshold`. **[AMENDED D-44]** `crates/enclave` may also depend on the verification-only crates `tlsn-core` and `ed25519-dalek` (FR-REC-03); the vsock transport crates (`vsock`, `tokio-vsock`) remain allowed; if `tlsn-core` pulls in a networking crate, the lane halts for the user.
 5. crates/archtest MUST enforce rules 1 to 4 from cargo metadata and fail CI on any violation.
 
 ### 6.4 Code conventions

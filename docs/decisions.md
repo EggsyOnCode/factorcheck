@@ -341,7 +341,7 @@ Decision: the enclave signs intents with its attested key, bound to a run ID. Op
 Consequences: FR-REC-04, FR-REG-05, FR-REG-06 `[AMENDED D-43]`; `OpenEnclaveIntent` command and `AttestationVerifier` port.
 
 ## D-44: `crates/enclave` may use verification-only TLSNotary and ed25519 crates  (CONFIRMED, user, 2026-12-15)
-Decision: `crates/enclave` may depend on verification-only `tlsn-core` and `ed25519-dalek` (FR-REC-03). The networking ban stays. If `tlsn-core` pulls networking crates, the lane halts for the user.
+Decision: `crates/enclave` may depend on verification-only `tlsn-core` and `ed25519-dalek` (FR-REC-03). The networking ban stays, except the vsock transport (`vsock`, `tokio-vsock`), which the enclave allowlist includes per SRS 6.3 rule 4. If `tlsn-core` pulls networking crates, the lane halts for the user.
 Consequences: SRS 6.3 rule 4 `[AMENDED D-44]`; archtest (S0a lane).
 
 ## D-45: Per-recipient HPKE sealing happens inside the enclave  (CONFIRMED, user, 2026-12-15)

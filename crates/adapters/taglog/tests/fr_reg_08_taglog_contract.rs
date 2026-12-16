@@ -94,7 +94,9 @@ fn root(h: rfc::Hash) -> MerkleRoot {
     MerkleRoot::from_bytes(h)
 }
 
-const N: usize = 20;
+/// Leaves of the shared sequence in the contract tests: 131 = 128 + 3 crosses a power of two and leaves an
+/// unbalanced right edge, so subtree boundaries of every height are exercised (extended from 20, lane L6d).
+const N: usize = 131;
 
 fn fill<S: TagLogStore>(store: &S, program: &ProgramId, n: usize) -> Vec<Leaf> {
     let leaves: Vec<Leaf> = (0..n).map(leaf).collect();
@@ -580,4 +582,107 @@ fn fr_reg_08_file_store_with_a_partial_trailing_leaf_is_an_integrity_error() {
     }
     assert!(touched > 0, "the store wrote at least one file");
     assert_eq!(FileTagLog::open(&dir).err(), Some(PortError::Integrity));
+}
+
+/// Every root, inclusion proof and consistency proof of `store` against the reference, for the whole sequence of
+/// `n` leaves of program `p` (the contract of a freshly filled store, checked on a reopened one).
+fn verify_whole_sequence<S: TagLogStore>(store: &S, p: &ProgramId, leaves: &[Leaf]) {
+    let n = leaves.len();
+    let hashes = hashes_of(leaves);
+    assert_eq!(store.head(p), Ok((sz(n), root(rfc::mth(&hashes)))));
+    assert_eq!(store.leaves(p, ix(0), ix(n)), Ok(leaves.to_vec()));
+    for size in 0..=n {
+        assert_eq!(
+            store.root_at(p, sz(size)),
+            Ok(root(rfc::mth(&hashes[..size]))),
+            "root_at {size}"
+        );
+    }
+    let head_root = root(rfc::mth(&hashes));
+    for (i, member) in leaves.iter().enumerate() {
+        let proof = store.inclusion(p, ix(i), sz(n)).expect("inclusion");
+        assert_eq!(
+            proof.path,
+            nodes(&rfc::inclusion_path(i, &hashes)),
+            "{i}/{n}"
+        );
+        assert!(
+            verify_inclusion(member, &proof, &head_root).is_ok(),
+            "{i}/{n}"
+        );
+    }
+    for old in 1..=n {
+        let proof = store.consistency(p, sz(old), sz(n)).expect("consistency");
+        assert_eq!(
+            proof.path,
+            nodes(&rfc::consistency_proof(old, &hashes)),
+            "{old}->{n}"
+        );
+        let old_root = store.root_at(p, sz(old)).expect("old root");
+        assert_eq!(
+            verify_consistency(&proof, &old_root, &head_root),
+            Ok(()),
+            "{old}->{n}"
+        );
+    }
+}
+
+#[test]
+fn fr_reg_08_file_store_with_131_leaves_serves_every_root_and_proof_after_a_reopen() {
+    let dir = scratch_dir("reopen-131");
+    let p = prog(1);
+    let leaves = {
+        let store = FileTagLog::open(&dir).expect("open");
+        fill(&store, &p, N)
+    };
+    assert_eq!(leaves.len(), 131);
+    let reopened = FileTagLog::open(&dir).expect("reopen");
+    verify_whole_sequence(&reopened, &p, &leaves);
+    // A second reopen of the reopened store changes nothing.
+    drop(reopened);
+    let again = FileTagLog::open(&dir).expect("reopen again");
+    verify_whole_sequence(&again, &p, &leaves);
+}
+
+#[test]
+fn fr_reg_08_file_store_with_131_leaves_keeps_appending_after_a_reopen_in_the_middle() {
+    let dir = scratch_dir("reopen-mid-131");
+    let p = prog(1);
+    let all: Vec<Leaf> = (0..N).map(leaf).collect();
+    {
+        let store = FileTagLog::open(&dir).expect("open");
+        for l in &all[..70] {
+            store.append(&p, *l).expect("append");
+        }
+    }
+    let store = FileTagLog::open(&dir).expect("reopen");
+    for (i, l) in all.iter().enumerate().skip(70) {
+        let (index, size, r) = store.append(&p, *l).expect("append after reopen");
+        assert_eq!((index, size), (ix(i), sz(i + 1)));
+        assert_eq!(
+            r,
+            root(rfc::mth(&hashes_of(&all[..=i]))),
+            "root after append {i}"
+        );
+    }
+    verify_whole_sequence(&store, &p, &all);
+}
+
+#[test]
+fn fr_reg_08_memory_and_file_stores_agree_at_131_leaves() {
+    let mem = MemTagLog::new();
+    let file = file_store("same-131");
+    let p = prog(1);
+    fill(&mem, &p, N);
+    fill(&file, &p, N);
+    assert_eq!(mem.head(&p), file.head(&p));
+    for size in 0..=N {
+        assert_eq!(mem.root_at(&p, sz(size)), file.root_at(&p, sz(size)));
+    }
+    for old in [1, 2, 63, 64, 65, 127, 128, 129, 130, 131] {
+        assert_eq!(
+            mem.consistency(&p, sz(old), sz(N)),
+            file.consistency(&p, sz(old), sz(N))
+        );
+    }
 }

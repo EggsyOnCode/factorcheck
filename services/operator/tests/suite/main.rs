@@ -5,6 +5,7 @@ mod common;
 mod fr_reg_01_dealer_and_keys;
 mod fr_reg_05_enclave_intents;
 mod fr_reg_05_intents;
+mod fr_reg_05_replay_cache_expiry;
 mod fr_reg_06_enclave_quota;
 mod fr_reg_06_rate_limit;
 mod fr_reg_06_run_elements;

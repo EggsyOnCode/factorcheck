@@ -3,5 +3,6 @@
 mod common;
 mod fr_bl_01;
 mod fr_bl_02;
+mod fr_bl_02_shared_list;
 mod fr_bl_03;
 mod fr_bl_05;

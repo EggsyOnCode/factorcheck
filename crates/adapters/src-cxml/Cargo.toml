@@ -9,7 +9,23 @@ publish.workspace = true
 factorcheck-domain = { path = "../../domain" }
 factorcheck-ports = { path = "../../ports" }
 quick-xml = "0.42"
+factorcheck-zktls = { path = "../zktls" }
+factorcheck-normalization-yaml = { path = "../normalization-yaml" }
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = "3"
 sha2 = "0.10"
 
 [dev-dependencies]
 proptest = "1"
+# L4cxml tests: the real notary, the real zkTLS prover and the TLS mock cXML network.
+factorcheck-notary = { path = "../../../services/notary" }
+factorcheck-mock-portal = { path = "../../../services/mock-portal" }
+factorcheck-mock-cxml-network = { path = "../../../services/mock-cxml-network" }
+# The adversarial prover of the zkTLS tests (nested-document forgery, D-s4-l4cxml-14), included by path.
+tlsn = { git = "https://github.com/tlsnotary/tlsn", tag = "v0.1.0-beta.1" }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+futures = "0.3"
+bincode = "1"
+rustls-pki-types = "1"
+ed25519-dalek = "2"

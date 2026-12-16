@@ -39,7 +39,7 @@ pub const MAR_2_10H_MS: i64 = 1_772_445_600_000;
 /// 2026-03-02T10:00:00Z exists under testdata/presentations. A replay on the real components needs a recording
 /// that shows the exact amount at the scenario instant (TIME RULING: no replay faketime, no negative age), so
 /// generated scenarios that replay draw their face amount from this set only.
-pub const RECORDED_FACES: [i128; 1] = [100_000];
+pub const RECORDED_FACES: [i128; 6] = [100_000, 250_000, 500_000, 75_000, 333_300, 1_000_000];
 
 // ---- JSON Schema subset ---------------------------------------------------------------------------------
 

@@ -10,6 +10,7 @@
 
 use factorcheck_domain::shared::{CustomerInvoiceRef, Ed25519PublicKey, FreshnessLimit};
 use factorcheck_ports::{Clock, FetchScope, SourceAdapter, SourceError, SourceRecord};
+use factorcheck_src_cxml::{CxmlNetworkAdapter, CxmlNetworkConfig, CxmlNetworkRuntime};
 use factorcheck_src_portal::{PortalAdapter, PortalConfig, PortalRuntime};
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
@@ -18,6 +19,9 @@ use std::path::{Path, PathBuf};
 /// The adapter files the node routes by: the shipped open-invoice adapter and the harness's paid view.
 pub(crate) const ADAPTER_OPEN: &str = include_str!("../../../config/adapters/portal-a.yaml");
 pub(crate) const ADAPTER_PAID: &str = include_str!("../adapters/portal-a-paid.yaml");
+/// The shipped cXML network file (D-s4-l4cxml-5).
+pub(crate) const ADAPTER_NETWORK: &str =
+    include_str!("../../../config/adapters/cxml/cxml-network.yaml");
 /// The shipped normalization profile every portal adapter names.
 pub(crate) const PROFILE: &str = include_str!("../../../config/normalization/retailer-a@3.yaml");
 
@@ -31,6 +35,8 @@ const OPEN_DUE: &str = "2026-04-04";
 /// The adapter name of an open invoice page and of a paid one.
 pub(crate) const OPEN_ADAPTER: &str = "portal-a";
 pub(crate) const PAID_ADAPTER: &str = "portal-a-paid";
+/// The adapter name of a cXML network page.
+pub(crate) const NETWORK_ADAPTER: &str = "cxml-network";
 
 /// What the mock portal shows for one invoice at one instant, and so what one presentation proves.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,12 +53,16 @@ pub struct Page {
     pub paid_date: Option<String>,
     /// Session instant in whole seconds since the epoch.
     pub at_secs: i64,
+    /// True for a page of the cXML network (proved with `CxmlNetworkAdapter`), false for a portal page.
+    pub network: bool,
 }
 
 impl Page {
     /// The adapter (source id) whose field map reads this page.
     pub fn adapter(&self) -> &'static str {
-        if self.paid_date.is_some() {
+        if self.network {
+            NETWORK_ADAPTER
+        } else if self.paid_date.is_some() {
             PAID_ADAPTER
         } else {
             OPEN_ADAPTER
@@ -74,6 +84,34 @@ impl Page {
         let digest = Sha256::digest(text.as_bytes());
         let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
         format!("page-{hex}.json")
+    }
+
+    /// The cXML message the network shows for this page (D-s4-l4cxml-10): the invoice with its gross amount and,
+    /// for an approved, paid or rejected status, the customer's status. A status other than these shows no
+    /// status at all (an Unknown payment state, FR-SRC-04).
+    pub fn network_message(&self) -> String {
+        let id = &self.reference;
+        let amount = decimal(self.amount_minor);
+        let kind = match self.status.as_str() {
+            "approved" | "rejected" | "paid" => Some(self.status.as_str()),
+            _ => None,
+        };
+        let status = kind.map_or_else(String::new, |kind| {
+            let payment = match (kind, &self.paid_date) {
+                ("paid", Some(date)) => format!(
+                    "<PartialAmount><Money currency=\"USD\">{amount}</Money></PartialAmount><PaymentInformation paymentDate=\"{date}\"/>"
+                ),
+                _ => String::new(),
+            };
+            format!(
+                "\n    <StatusUpdateRequest>\n      <Status code=\"200\" text=\"OK\"/>\n      <InvoiceStatus type=\"{kind}\"><InvoiceIDInfo invoiceID=\"{id}\" invoiceDate=\"2026-03-05T10:00:00-05:00\"/>{payment}</InvoiceStatus>\n    </StatusUpdateRequest>"
+            )
+        });
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<cXML payloadID=\"{at}.1@network.example.test\" timestamp=\"2026-03-05T10:00:00-05:00\" version=\"1.2.067\">\n  <Header>\n    <From><Credential domain=\"NetworkID\"><Identity>SUPPLIER-0001</Identity></Credential></From>\n    <To><Credential domain=\"DUNS\"><Identity>123456789</Identity></Credential></To>\n    <Sender><Credential domain=\"NetworkID\"><Identity>NETWORK-HUB</Identity></Credential></Sender>\n  </Header>\n  <Request deploymentMode=\"test\">\n    <InvoiceDetailRequest>\n      <InvoiceDetailRequestHeader invoiceID=\"{id}\" purpose=\"standard\" operation=\"new\" invoiceDate=\"2026-03-05T10:00:00-05:00\" invoiceOrigin=\"supplier\"/>\n      <InvoiceDetailOrder><InvoiceDetailOrderInfo><OrderReference orderID=\"{po}\"/></InvoiceDetailOrderInfo></InvoiceDetailOrder>\n      <InvoiceDetailSummary><GrossAmount><Money currency=\"USD\">{amount}</Money></GrossAmount></InvoiceDetailSummary>\n    </InvoiceDetailRequest>{status}\n  </Request>\n</cXML>\n",
+            at = self.at_secs,
+            po = self.po
+        )
     }
 
     /// The mock portal invoice that shows this page.
@@ -238,6 +276,57 @@ impl Live {
             since: None,
         };
         PortalAdapter::new(config, runtime, clock).fetch(&scope)
+    }
+
+    /// The real cXML network adapter (prover, notary, verifier) against a live mock cXML network that serves the
+    /// message of `page` over TLS 1.2, with `clock` as its only clock (D-s4-l4cxml-10).
+    pub(crate) fn fetch_network(
+        &self,
+        page: &Page,
+        clock: Box<dyn Clock>,
+        normalization_dir: &Path,
+    ) -> Result<Vec<SourceRecord>, SourceError> {
+        let config = CxmlNetworkConfig::parse(ADAPTER_NETWORK)?;
+        let customer = config.resolve_customer(normalization_dir)?;
+        let server = factorcheck_mock_cxml_network::Server::start_tls(
+            factorcheck_mock_cxml_network::Config {
+                port: 0,
+                documents: vec![factorcheck_mock_cxml_network::Document {
+                    name: format!("{}.xml", page.reference),
+                    body: page.network_message().into_bytes(),
+                }],
+            },
+            factorcheck_mock_portal::Tls {
+                mode: factorcheck_mock_portal::TlsMode::Tls12Only,
+                cert_pem: read_fixture(&self.dir, "portal-cert.pem")?,
+                key_pem: read_fixture(&self.dir, "portal-key.pem")?,
+            },
+            TOKEN.to_string(),
+        )
+        .map_err(|_| SourceError::Unavailable)?;
+        let runtime = CxmlNetworkRuntime {
+            customer,
+            server_addr: server.addr(),
+            credentials: vec![
+                ("Authorization".to_string(), format!("Bearer {TOKEN}")),
+                ("Cookie".to_string(), format!("session={TOKEN}")),
+            ],
+            freshness: FreshnessLimit::from_secs(86_400).map_err(|_| SourceError::ConfigInvalid)?,
+            notary_addr: self.notary.addr(),
+            notary_key: Ed25519PublicKey::from_bytes(self.notary.public_key()),
+            trusted_root_pem: self.roots_pem.clone(),
+        };
+        let reference =
+            CustomerInvoiceRef::new(&page.reference).map_err(|_| SourceError::ConfigInvalid)?;
+        let scope = FetchScope {
+            source_id: config.adapter.clone(),
+            customer: None,
+            references: vec![reference],
+            since: None,
+        };
+        let records = CxmlNetworkAdapter::new(config, runtime, clock).fetch(&scope);
+        server.shutdown();
+        records
     }
 
     /// Stops the live services.

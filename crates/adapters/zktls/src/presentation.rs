@@ -118,18 +118,14 @@ impl PresentationVerifier {
     /// required input with no permissive default: an empty or unparsable set rejects every presentation, and
     /// nothing in a presentation can select or add a root.
     pub fn new(mapping: FactMapping, trusted_roots_pem: &str) -> PresentationVerifier {
-        let mut roots = root_store(trusted_roots_pem);
-        if ServerCertVerifier::new(&roots).is_err() {
-            roots.roots.clear();
+        PresentationVerifier {
+            mapping,
+            roots: checked_roots(trusted_roots_pem),
         }
-        PresentationVerifier { mapping, roots }
     }
 
     fn provider(&self) -> CryptoProvider {
-        let mut provider = base_provider();
-        // An empty store is a valid verifier that accepts no chain. Unparsable roots were dropped in `new`.
-        provider.cert = ServerCertVerifier::new(&self.roots).unwrap_or_else(|_| empty_verifier());
-        provider
+        provider_with(&self.roots)
     }
 
     /// Value text of every disclosed field, checked against the authenticated transcript and the field map.
@@ -162,6 +158,23 @@ impl PresentationVerifier {
         }
         Ok(disclosed)
     }
+}
+
+/// The roots of `pem`; an unusable set becomes the empty set, which accepts no chain.
+pub(crate) fn checked_roots(pem: &str) -> RootCertStore {
+    let mut roots = root_store(pem);
+    if ServerCertVerifier::new(&roots).is_err() {
+        roots.roots.clear();
+    }
+    roots
+}
+
+/// A provider whose certificate verifier trusts only `roots`.
+pub(crate) fn provider_with(roots: &RootCertStore) -> CryptoProvider {
+    let mut provider = base_provider();
+    // An empty store is a valid verifier that accepts no chain. Unparsable roots were dropped in `checked_roots`.
+    provider.cert = ServerCertVerifier::new(roots).unwrap_or_else(|_| empty_verifier());
+    provider
 }
 
 fn empty_verifier() -> ServerCertVerifier {

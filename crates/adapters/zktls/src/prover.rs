@@ -88,12 +88,29 @@ pub(crate) fn root_store(pem: &str) -> RootCertStore {
     RootCertStore { roots }
 }
 
-fn http_request(request: &ProveRequest) -> Result<Vec<u8>, SourceError> {
+/// The part of a request that does not depend on what the presentation discloses.
+pub(crate) struct Target<'a> {
+    pub server_name: &'a str,
+    pub server_addr: SocketAddr,
+    pub method: &'a str,
+    pub path: &'a str,
+    pub credentials: &'a [(String, String)],
+}
+
+/// What a session discloses of the received transcript.
+pub(crate) struct Disclosure {
+    /// Field spans stored in the envelope (empty for a document).
+    pub spans: Vec<FieldSpan>,
+    /// Received ranges revealed.
+    pub ranges: Vec<std::ops::Range<usize>>,
+}
+
+fn http_request(request: &Target<'_>) -> Result<Vec<u8>, SourceError> {
     if request.method != "GET"
         || !request.path.starts_with('/')
         || request.path.contains(' ')
-        || !clean(&request.path)
-        || !clean(&request.server_name)
+        || !clean(request.path)
+        || !clean(request.server_name)
     {
         return Err(SourceError::ConfigInvalid);
     }
@@ -101,7 +118,7 @@ fn http_request(request: &ProveRequest) -> Result<Vec<u8>, SourceError> {
         "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
         request.path, request.server_name
     );
-    for (name, value) in &request.credentials {
+    for (name, value) in request.credentials {
         if name.is_empty() || name.contains(':') || !clean(name) || !clean(value) {
             return Err(SourceError::ConfigInvalid);
         }
@@ -112,7 +129,7 @@ fn http_request(request: &ProveRequest) -> Result<Vec<u8>, SourceError> {
 }
 
 /// Offset of the response body and whether the page is a plain 200 answer with a delimited body.
-fn response_body(response: &[u8]) -> Result<usize, SourceError> {
+pub(crate) fn response_body(response: &[u8]) -> Result<usize, SourceError> {
     let head_end = response
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
@@ -142,23 +159,66 @@ impl Prover {
             .iter()
             .map(|(name, path)| JsonPath::parse(path).map(|p| (name.clone(), p)))
             .collect::<Result<Vec<_>, _>>()?;
-        let http = http_request(request)?;
+        let target = Target {
+            server_name: &request.server_name,
+            server_addr: request.server_addr,
+            method: &request.method,
+            path: &request.path,
+            credentials: &request.credentials,
+        };
+        let plan = |received: &[u8]| {
+            let body_at = response_body(received)?;
+            let body = &received[body_at..];
+            let mut spans = Vec::new();
+            for (name, path) in &paths {
+                let located = path.locate_member(body, name)?;
+                let shift = |r: std::ops::Range<usize>| {
+                    let start =
+                        u32::try_from(r.start + body_at).map_err(|_| SourceError::Malformed)?;
+                    let end = u32::try_from(r.end + body_at).map_err(|_| SourceError::Malformed)?;
+                    Ok::<_, SourceError>((start, end))
+                };
+                let (reveal_start, reveal_end) = shift(located.reveal)?;
+                let (value_start, value_end) = shift(located.value)?;
+                spans.push(FieldSpan {
+                    name: name.clone(),
+                    reveal_start,
+                    reveal_end,
+                    value_start,
+                    value_end,
+                });
+            }
+            let ranges = spans
+                .iter()
+                .map(|s| s.reveal_start as usize..s.reveal_end as usize)
+                .collect();
+            Ok(Disclosure { spans, ranges })
+        };
+        self.run(&target, plan)
+    }
+
+    /// Runs one notarized session and discloses what `plan` selects from the received transcript.
+    pub(crate) fn run(
+        &self,
+        target: &Target<'_>,
+        plan: impl FnOnce(&[u8]) -> Result<Disclosure, SourceError>,
+    ) -> Result<Vec<u8>, SourceError> {
+        let http = http_request(target)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .map_err(unavailable)?;
-        runtime.block_on(self.session(request, &http, &paths))
+        runtime.block_on(self.session(target, &http, plan))
     }
 
     async fn session(
         &self,
-        request: &ProveRequest,
+        request: &Target<'_>,
         http: &[u8],
-        paths: &[(String, JsonPath)],
+        plan: impl FnOnce(&[u8]) -> Result<Disclosure, SourceError>,
     ) -> Result<Vec<u8>, SourceError> {
         let server_name = ServerName::Dns(
-            DnsName::try_from(request.server_name.as_str())
-                .map_err(|_| SourceError::ConfigInvalid)?,
+            DnsName::try_from(request.server_name).map_err(|_| SourceError::ConfigInvalid)?,
         );
         let notary = TcpStream::connect(self.config.notary_addr)
             .await
@@ -214,32 +274,11 @@ impl Prover {
         exchange.map_err(|e| classify(&e))?;
 
         let received = prover.transcript().received().to_vec();
-        let body_at = response_body(&received)?;
-        let body = &received[body_at..];
-        let mut spans = Vec::new();
-        for (name, path) in paths {
-            let located = path.locate_member(body, name)?;
-            let shift = |r: std::ops::Range<usize>| {
-                let start = u32::try_from(r.start + body_at).map_err(|_| SourceError::Malformed)?;
-                let end = u32::try_from(r.end + body_at).map_err(|_| SourceError::Malformed)?;
-                Ok::<_, SourceError>((start, end))
-            };
-            let (reveal_start, reveal_end) = shift(located.reveal)?;
-            let (value_start, value_end) = shift(located.value)?;
-            spans.push(FieldSpan {
-                name: name.clone(),
-                reveal_start,
-                reveal_end,
-                value_start,
-                value_end,
-            });
-        }
+        let Disclosure { spans, ranges } = plan(&received)?;
 
         let mut commit = TranscriptCommitConfig::builder(prover.transcript());
-        for span in &spans {
-            commit
-                .commit_recv(span.reveal_start as usize..span.reveal_end as usize)
-                .map_err(unavailable)?;
+        for range in &ranges {
+            commit.commit_recv(range.clone()).map_err(unavailable)?;
         }
         let commit = commit.build().map_err(unavailable)?;
         let mut request_config = RequestConfig::builder();
@@ -301,10 +340,8 @@ impl Prover {
             .map_err(unavailable)?;
 
         let mut proof = secrets.transcript_proof_builder();
-        for span in &spans {
-            proof
-                .reveal_recv(span.reveal_start as usize..span.reveal_end as usize)
-                .map_err(unavailable)?;
+        for range in &ranges {
+            proof.reveal_recv(range.clone()).map_err(unavailable)?;
         }
         let proof = proof.build().map_err(unavailable)?;
         let mut presentation = attestation.presentation_builder(&provider);

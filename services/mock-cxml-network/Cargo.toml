@@ -5,8 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[dependencies]
+factorcheck-mock-portal = { path = "../mock-portal" }
+rustls = { version = ">=0.23, <0.23.48", default-features = false, features = ["std", "ring", "tls12"] }
+
 [dev-dependencies]
 factorcheck-domain = { path = "../../crates/domain" }
 factorcheck-ports = { path = "../../crates/ports" }
 factorcheck-src-cxml = { path = "../../crates/adapters/src-cxml" }
 proptest = "1"
+# L4cxml tests: a TLS client for the authenticated mock, and the real notary and zkTLS adapter.
+rustls = { version = ">=0.23, <0.23.48", default-features = false, features = ["std", "ring", "tls12"] }

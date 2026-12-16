@@ -248,3 +248,8 @@ files:
     lane: s4-l4unmatched
   - path: crates/adapters/alertsink/src/lib.rs
     lane: s4-l4unmatched
+
+  - path: crates/adapters/src-cxml/src/network.rs
+    lane: s4-l4cxml
+  - path: crates/adapters/zktls/src/document.rs
+    lane: s4-l4cxml

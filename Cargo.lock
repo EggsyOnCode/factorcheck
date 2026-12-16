@@ -1472,6 +1472,7 @@ dependencies = [
  "factorcheck-ports",
  "futures",
  "proptest",
+ "quick-xml",
  "rustls-pki-types",
  "serde",
  "sha2",

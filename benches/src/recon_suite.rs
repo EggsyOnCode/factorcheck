@@ -1,8 +1,9 @@
 //! NFR-11: a reconciliation over 100 000 purchases in the simulated enclave. The real enclave engine
 //! (`factorcheck_enclave::Engine` behind the `SimEnclave` adapter) opens the participants' sealed inputs, derives
 //! the tag of every invoice at three real operators over loopback HTTP (DLEQ-verified, 2 of 3), runs the domain's
-//! reconciliation checks and seals one signed output per recipient. The purchases are spread over several
-//! suppliers (one run each, summed), factors and customers with a realistic mix of open, paid, short-paid,
+//! reconciliation checks and seals one signed output per recipient. The full case is ONE run (one supplier) over
+//! all purchases, as NFR-11 words it: a split into several runs that are summed could hide a super-linear cost.
+//! The purchases are spread over several factors and customers with a realistic mix of open, paid, short-paid,
 //! early-repaid and unmatched purchases.
 //!
 //! Real zkTLS evidence proofs for 100 000 invoices cannot be made in reasonable time, so inside the engine the
@@ -683,7 +684,7 @@ pub(crate) fn run(config: &RunConfig) -> Result<Measurement, BenchError> {
             .ok_or_else(|| setup("budget", "reconciliation"))?,
         samples: purchases,
         scale: format!(
-            "{} run: {purchases} purchases and {items} evidence proofs over {suppliers} suppliers (one run each, summed), {} factors and {customer_count} customers, \
+            "{} run: {purchases} purchases and {items} evidence proofs in {suppliers} run(s) (one supplier each; the full case is one run, several runs are summed), {} factors and {customer_count} customers, \
              {input_bytes} bytes of sealed input",
             config.label, plan.factors
         ),
@@ -702,6 +703,12 @@ pub(crate) fn run(config: &RunConfig) -> Result<Measurement, BenchError> {
             ("purchases_reconciled".to_string(), purchases as u64),
             ("factors".to_string(), plan.factors as u64),
             ("suppliers".to_string(), suppliers as u64),
+            (
+                "unattributed_nanos".to_string(),
+                total
+                    .saturating_sub(derivation.saturating_mul(purchases as u64))
+                    .saturating_sub(checks),
+            ),
             ("customers".to_string(), customer_count as u64),
             ("evidence_proofs".to_string(), items as u64),
             ("proof_bytes_each".to_string(), proof_len as u64),

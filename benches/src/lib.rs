@@ -207,7 +207,8 @@ pub struct RunConfig {
     pub recon_purchases: usize,
     /// Factors the purchases are spread over.
     pub recon_factors: usize,
-    /// Suppliers the purchases are spread over.
+    /// Runs (one supplier each) the purchases are split over; the full case is one run (NFR-11: a reconciliation
+    /// run over 100 000 purchases), the smoke case splits to exercise the summing.
     pub recon_suppliers: usize,
     /// Distinct customers behind the invoices.
     pub recon_customers: usize,
@@ -226,7 +227,7 @@ impl RunConfig {
             log_samples: 2_000,
             recon_purchases: 100_000,
             recon_factors: 3,
-            recon_suppliers: 10,
+            recon_suppliers: 1,
             recon_customers: 50,
             proof_verify_samples: 10,
         }

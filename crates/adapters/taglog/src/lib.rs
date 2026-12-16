@@ -99,6 +99,7 @@ impl Tree {
     }
 }
 
+/// Largest power of two strictly less than `n` (n >= 2).
 fn split_point(n: usize) -> usize {
     1usize << (usize::BITS - 1 - (n - 1).leading_zeros())
 }
@@ -152,6 +153,7 @@ fn to_usize(value: u64) -> Result<usize, PortError> {
     usize::try_from(value).map_err(|_| PortError::InvalidArgument)
 }
 
+/// Read-only operations over one program's leaves, served from the stored subtree hashes.
 fn serve_head(tree: &Tree) -> (TreeSize, MerkleRoot) {
     (TreeSize::new(tree.len() as u64), tree.root_of(tree.len()))
 }

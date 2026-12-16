@@ -20,7 +20,7 @@ are pessimistic.
 | `offer_to_activation` p99 | 50 ms | 100 ms | 17.77 ms; 30.28 ms (two runs) | PASS |
 | `threshold_round` p99 | 20 ms | 40 ms | 5.48 ms; 6.04 ms | PASS |
 | `log_append` p99 at 10^6 leaves | 5 ms | 10 ms | 0.0042 ms; 0.0055 ms | PASS |
-| `reconciliation` over 100 000 purchases | 10 s | 20 s | 441.6 s; 330.7 s | FAIL (above 2x) |
+| `reconciliation` over 100 000 purchases, ONE run | 10 s | 20 s | 463.3 s (one run); 441.6 s and 330.7 s (earlier, 10 runs of 10 000 summed) | FAIL (above 2x) |
 
 ### offer_to_activation (200 timed offers, 3 warm-up)
 
@@ -46,12 +46,15 @@ sync, not by the log).
 
 ### reconciliation (100 000 purchases, simulated enclave)
 
-The real enclave engine (`SimEnclave`, real HPKE, signed run intent) runs 10 supplier runs (the purchases are
-split across them and the times summed) with 3 factors, 50 customers, about 129 000 evidence items with
-realistically sized proof blobs, a mix of approved, paid (mostly fully remitted, some short, some unremitted),
-scheduled and unmatched purchases. Per run the timed part is: opening and parsing every sealed input, the run
+The real enclave engine (`SimEnclave`, real HPKE, signed run intent) does ONE run with one supplier over all
+100 000 purchases, as NFR-11 words it (a split into summed runs could hide a super-linear cost). The run has
+3 factors, 50 customers, about 129 000 evidence items with realistically sized proof blobs (2 133 bytes), a mix of
+approved, paid (mostly fully remitted, some short, some unremitted), scheduled and unmatched purchases. The
+single run was possible: it takes about 463 s, below the 10 minute limit of a run intent, so no security limit
+had to be worked around. The timed part is: opening and parsing every sealed input (about 623 MB), the run
 intent, tag derivation for every invoice through three real operator services over HTTP with DLEQ verification,
-the reconciliation checks, and signing and sealing the outputs.
+the reconciliation checks, and signing and sealing the outputs. (`RunConfig` can still split into several runs
+that are summed; the smoke scale does, the full case does not.)
 
 Two numbers are reported and must not be confused:
 
@@ -67,21 +70,37 @@ The breakdown also gives `tag_derivation_per_invoice_nanos` (from a separate run
 
 ## Result: the reconciliation number is above its 2x limit
 
-At full scale the reconciliation takes 441.6 s and 330.7 s in two runs against a 10 s budget and a 20 s limit. Nothing was loosened. The cause, from the breakdown:
+At full scale one run of 100 000 purchases takes 463.3 s against a 10 s budget and a 20 s limit: a FAIL, about
+23 times the limit. Nothing was loosened, shrunk or hidden; `make bench` exits non-zero. The earlier split
+measurement (10 supplier runs of 10 000 summed) gave 441.6 s and 330.7 s under different machine load. The
+remedies and their costs are in D-s6-l6c-7; none is done in this lane.
 
-- the engine derives the tag of every invoice by a full threshold derivation: one blind and sequential
-  evaluation requests to the operators over HTTP, each answered with a DLEQ proof that the engine verifies
-  (about 0.2 ms each), at about 3.2 ms per invoice, so about 323 s of the 442 s (first run) is tag derivation;
-- 10 s for 100 000 purchases is 100 microseconds per purchase, which is below the cost of the two DLEQ
-  verifications alone, so the budget cannot be met by a per-invoice, sequential derivation on one thread. It
-  needs batching or parallel derivation, and per-invoice work at the operators (quota and replay checks) has to
-  allow it. Changing the evaluation requests or their batching changes the frozen wire formats, so it is not done
-  in this lane (reported to the planner).
-- Not the cause, after fixes in this lane: the replay cache scan at the operator, the tag log rehash, and the
-  quadratic purchase-to-invoice join in the domain check (3 000 purchases: 896 ms before, 26 ms after; at the full
-  scale the checks take well under a second per run).
+Measured:
 
-Real proof verification adds about 28 s for the 129 000 proofs in the run at the measured per-proof cost.
+- the per-purchase cost is linear in the run size: 4.46 ms at 10 000 purchases, 4.77 ms at 30 000 and 4.63 ms
+  at 100 000 (single runs, same machine), so the single run shows no super-linear component;
+- tag derivation priced alone, on a separate run of 500 bare invoices: 2.9 ms per invoice in the full run, but
+  4.7 ms and 4.75 ms in the 10 000 and 30 000 runs. This probe varies a lot with machine load, which is why the
+  derivation cost is quoted as a range;
+- the domain checks (I7 to I10) take 0.63 s of the 463 s;
+- one real proof verification: 0.20 ms median, so 25.8 s for the 129 000 proofs, which the headline excludes
+  (total with it: 489.2 s).
+
+Inferred, not measured directly: with the derivation probe at 4.7 ms per invoice the derivation alone accounts for
+about the whole per-purchase time (4.46 to 4.77 ms), so the run is dominated by the per-invoice threshold
+derivation (a blind, sequential evaluation requests over HTTP and DLEQ verification per invoice, on one thread).
+The report's `unattributed_nanos` (total minus the probe price times the purchases minus the domain checks) is
+only as good as that probe: it is 174 s (about 1.7 ms per invoice) with the 2.9 ms probe of the full run and
+about 0 with the 4.7 ms probe of the 10 000 run. It was not attributed further (no per-part timers inside the
+engine), so about 1.7 ms per invoice of the full run is not attributed to a component.
+
+10 s for 100 000 purchases is 100 microseconds per purchase. The two DLEQ verifications per invoice alone cost
+more than that at the measured 0.2 ms each, so the budget is not reachable by sequential per-invoice derivation
+(inference from the measured costs, not a claim that no design can meet it). Batching (RFC 9497 batched proofs)
+or parallel derivation would address it; both need changes outside this lane's ownership (D-s6-l6c-7).
+
+Fixed in this lane and not the cause: the replay cache scan at the operator, the tag log rehash and the
+quadratic purchase-to-invoice join in the domain check (3 000 purchases: 896 ms before, 26 ms after).
 
 ## Performance defects fixed on the way (behaviour unchanged)
 

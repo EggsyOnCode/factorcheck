@@ -37,7 +37,7 @@ fn append(
         .check_append(&leaf)
         .map_err(|e| setup("duplicate check", e))?;
     let (index, size, root) = store
-        .append(program, leaf.clone())
+        .append(program, leaf)
         .map_err(|e| setup("append", e))?;
     domain
         .record_appended(&leaf, index, size, root, None, now)

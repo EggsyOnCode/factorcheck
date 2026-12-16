@@ -80,7 +80,7 @@ impl Tree {
     /// RFC 9162 MTH of the leaves `from..to` (`from < to`, `from` aligned as the RFC recursion produces it).
     fn range_hash(&self, from: usize, to: usize) -> NodeHash {
         let n = to - from;
-        if n.is_power_of_two() && from % n == 0 {
+        if n.is_power_of_two() && from.is_multiple_of(n) {
             return self.levels[n.trailing_zeros() as usize][from / n];
         }
         let k = split_point(n);

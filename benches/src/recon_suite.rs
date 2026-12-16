@@ -260,7 +260,7 @@ fn build(
                     amount: money(approved)?,
                 }),
             }
-        } else if g % 97 == 0 {
+        } else if g.is_multiple_of(97) {
             receipts.push(ReceiptEntry {
                 date: add_days(plan.period.start, 2)?,
                 amount: money(1_000)?,

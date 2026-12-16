@@ -84,13 +84,20 @@ fn i6_cosign_signed_anchors_form_one_consistent_chain() {
                         let smaller = size.saturating_sub(u64::from(n)).max(1);
                         if smaller < size {
                             let r = propose(&op, &log, smaller, nonce);
-                            // a smaller size is acceptable only before anything was signed
-                            if signed.is_empty() {
-                                if r.status == 200 {
-                                    signed.push((smaller, log.root(smaller), nonce));
+                            // D-09, FR-REG-09: the size must be strictly greater than the last signed one
+                            let last_signed = signed.last().map(|l| l.0);
+                            match last_signed {
+                                Some(last) if smaller <= last => {
+                                    prop_assert_eq!(r.status, 409);
                                 }
-                            } else {
-                                prop_assert_eq!(r.status, 409);
+                                _ => {
+                                    // above the last signed size: signed if it extends it, else refused
+                                    if r.status == 200 {
+                                        signed.push((smaller, log.root(smaller), nonce));
+                                    } else {
+                                        prop_assert_eq!(r.status, 409);
+                                    }
+                                }
                             }
                         }
                     }

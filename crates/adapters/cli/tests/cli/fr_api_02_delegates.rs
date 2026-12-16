@@ -191,3 +191,19 @@ fn fr_api_02_bench_run_before_stage_6_exits_non_zero() {
     assert_eq!(out.stdout, "");
     assert_eq!(error_code(&out), "cli.not_implemented");
 }
+
+#[test]
+fn nfr_11_bench_run_with_a_limit_exceeded_exits_one_and_names_the_code() {
+    // D-20: the bench delegate reports an exceeded 2x limit as an error; the CLI exits 1 with the error body
+    // on stderr and nothing on stdout, so a caller cannot mistake it for a pass.
+    let mut stub = Stub::new();
+    stub.bench = Err(CliError::new(
+        "bench.limit_exceeded",
+        "log_append p99 over limit",
+    ));
+    let out = stub.run(&["bench", "run", "--suite", "log_append"]);
+    assert_eq!(out.code, 1, "{out:?}");
+    assert_eq!(out.stdout, "");
+    assert_eq!(error_code(&out), "bench.limit_exceeded");
+    assert!(out.stderr.contains("log_append"), "{}", out.stderr);
+}

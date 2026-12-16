@@ -36,6 +36,7 @@ members = [
   "services/mock-ubl-ap",
   "services/mock-bank",
   "bin/factorcheck",
+  "benches",
 ]
 
 [workspace.package]

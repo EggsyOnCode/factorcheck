@@ -1283,3 +1283,15 @@ Consequences: FR-REG-05, FR-REG-06, S01.
 ### D-s4-l4e-11: speed measurement  (PROVISIONAL)
 Result: `[profile.dev.package."*"] opt-level = 2` takes one S11 replay from about 1100 s (D-s4-l4e-4, plain debug build) to about 30 s; the full harness suite takes 35 to 46 s. A full `cargo build --workspace --all-targets` with the profile, from a cold lane build dir, took 1 min 38 s (the before build time was not measured). Workspace crates keep debug assertions and overflow checks. The probe was not changed.
 Consequences: S11, NFR-15.
+
+### D-s6-l6c-1: bench crate, report shape, and the limit boundary  (PROVISIONAL)
+Decision: the benchmarks live in the new workspace crate `benches/` (`factorcheck-bench`: a library plus the binary `factorcheck-bench`, which `make bench` runs with `--release`). Each number is a `Measurement` printed with its exact result, the NFR-11 budget, the 2x-slack limit, a PASS/SLACK/FAIL word, the case size, what it includes and excludes, and a breakdown. Being exactly at a limit does not exceed it (the gate fires on a result above the limit, "exceeded"); a result above the budget and at or under the limit prints SLACK. Percentiles are nearest-rank over integer nanoseconds (NFR-03: no floats). The reconciliation figure is the total engine time with sealed inputs in the simulated enclave; the per-proof verification time and the per-invoice threshold tag derivation time are reported next to it, never folded into one number.
+Consequences: NFR-11, D-20, `make bench`, docs/bench.md.
+
+### D-s6-l6c-2: `bench run` scale and error codes  (PROVISIONAL)
+Decision: `factorcheck bench run [--suite NAME]` and `factorcheck-bench [--suite NAME]` run the full NFR-11 sizes unless `FACTORCHECK_BENCH_SCALE=tiny` is set (tests only; the report prints the scale label). Suites: `offer_to_activation`, `threshold_round`, `log_append`, `reconciliation`. An exceeded limit is the CLI error `bench.limit_exceeded` (exit 1, report in the message); an unknown suite is `cli.unknown_suite` (exit 1); the `factorcheck-bench` binary exits 2 for an unknown suite or scale and 1 for an exceeded limit.
+Consequences: FR-API-02, NFR-11.
+
+### D-s6-l6c-3: replay-cache scaling test  (PROVISIONAL)
+Decision: the operator's replay cache is scanned in full on every evaluation (`state.seen.retain`); measured with 10 000 cached requests, 2 000 cached repeats take about 790 ms against about 80 ms with 10 cached requests. The test `nfr_11_a_cached_repeat_costs_the_same_with_10_000_remembered_requests_as_with_10` requires the larger case to stay under 2.5x the small one; replay, expiry and quota tests next to it pin the behaviour a fix must keep.
+Consequences: NFR-11, FR-REG-05, FR-REG-06.

@@ -11,7 +11,7 @@ use factorcheck_domain::reconciliation::{
     AlertContent, CustomerSection, EvidenceItem, FactorInput, InvoiceEntry, PurchaseEntry,
     RunParams, SupplierInput,
 };
-use factorcheck_domain::shared::{BasisPoints, InvoiceStatus};
+use factorcheck_domain::shared::{BasisPoints, InvoiceStatus, KeyEpoch, Tag};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
 use std::collections::BTreeSet;
@@ -141,6 +141,15 @@ fn build(seed: u64) -> Case {
         let closing = (opening + usable_net + delta).max(0);
         sections.push(section(c, opening, closing, invoices));
     }
+    // D-55: some purchases carry a tag no invoice has (unknown tag, or the right value in another epoch)
+    for k in 0..d.below(3) as u8 {
+        let owner = 1 + d.below(u64::from(factors_n)) as usize;
+        let mut p = purchase(200 + k, 250 + k, d.range(1, 400), d.range(0, 400));
+        if d.below(2) == 0 {
+            p.tag = Tag::new(*tag(1 + k).value(), KeyEpoch::new(2));
+        }
+        purchases[owner - 1].push(p);
+    }
     let mut p = params();
     p.remittance_window_business_days = 1 + d.below(6) as u32;
     p.holidays = (0..d.below(3))
@@ -264,13 +273,26 @@ fn i7_no_output_contains_another_partys_purchase_ids_or_a_notice_meant_for_someo
                             prop_assert!(!purchase_ids.is_empty());
                             prop_assert!(purchase_ids.iter().all(|id| mine.contains(id)));
                         }
+                        AlertContent::UnmatchedPurchase { purchase_ids } => {
+                            // red-fix (D-55): a factor may also receive its own unmatched purchase IDs
+                            prop_assert!(!purchase_ids.is_empty());
+                            prop_assert!(purchase_ids.iter().all(|id| mine.contains(id)));
+                            prop_assert!(purchase_ids.windows(2).all(|w| w[0] < w[1]));
+                        }
                         AlertContent::RollForwardBreak { .. } => {}
                         other => prop_assert!(false, "factor {} got {:?}", n, other),
                     }
                 }
             }
             for a in alerts_of(&out, SUPPLIER) {
-                prop_assert!(matches!(a, AlertContent::SupplierNotice { .. }), "{:?}", a);
+                prop_assert!(
+                    matches!(
+                        a,
+                        AlertContent::SupplierNotice { .. } | AlertContent::UnmatchedSupplier
+                    ),
+                    "{:?}",
+                    a
+                );
             }
             Ok(())
         })
@@ -377,8 +399,16 @@ fn i8_reference_matches_the_hand_derived_rich_case() {
 
 #[test]
 fn i8_generator_reaches_every_alert_family() {
-    let families = ["over|", "remit|", "unknown|", "early|", "roll|", "conc|"];
-    let mut seen = [0usize; 6];
+    let families = [
+        "over|",
+        "remit|",
+        "unknown|",
+        "early|",
+        "roll|",
+        "conc|",
+        "unmatched|",
+    ];
+    let mut seen = [0usize; 7];
     for seed in 0..300u64 {
         let c = build(seed);
         let want = reference(&c.params, c.count, &c.supplier, &c.factors);
@@ -392,4 +422,103 @@ fn i8_generator_reaches_every_alert_family() {
     for (i, n) in seen.iter().enumerate() {
         assert!(*n >= 10, "{} only in {n} of 300 cases", families[i]);
     }
+}
+
+#[test]
+fn fr_rec_04_unmatched_purchases_match_the_brute_force_reference() {
+    check_family(11, &["unmatched"]);
+}
+
+#[test]
+fn fr_alr_02_the_supplier_is_told_once_and_only_when_a_purchase_is_unmatched() {
+    runner(12)
+        .run(&any::<u64>(), |s| {
+            let c = build(s);
+            let out = evaluate_case(&c);
+            let tag_set: BTreeSet<_> = (1..=c.count).map(tag).collect();
+            let any_unusable_or_foreign = actual(&out)
+                .values()
+                .flatten()
+                .any(|a| a.starts_with("unmatched|"));
+            let notices = alerts_of(&out, SUPPLIER)
+                .iter()
+                .filter(|a| matches!(a, AlertContent::UnmatchedSupplier))
+                .count();
+            prop_assert_eq!(notices, usize::from(any_unusable_or_foreign));
+            // a factor with a purchase on a tag nobody has always gets the alert
+            for f in &c.factors {
+                if f.purchases.iter().any(|p| !tag_set.contains(&p.tag)) {
+                    let n = f.participant.as_bytes()[0];
+                    let hit = alerts_of(&out, n)
+                        .iter()
+                        .any(|a| matches!(a, AlertContent::UnmatchedPurchase { .. }));
+                    prop_assert!(hit, "factor {} lost an unmatched alert", n);
+                }
+            }
+            Ok(())
+        })
+        .expect("property");
+}
+
+#[test]
+fn i7_a_factors_unmatched_alert_does_not_depend_on_another_factors_unmatched_purchases() {
+    runner(13)
+        .run(&any::<u64>(), |s| {
+            let c = build(s);
+            prop_assume!(c.factors.len() > 1);
+            let before = evaluate_case(&c);
+            let mut changed = c.factors.clone();
+            let last = changed.len() - 1;
+            changed[last].purchases.push(purchase(230, 251, 77, 77));
+            let after = run(&c.params, c.count, &c.supplier, &changed).expect("evaluate");
+            let mine = |out: &[factorcheck_domain::reconciliation::RunOutput], n: u8| {
+                alerts_of(out, n)
+                    .iter()
+                    .filter(|a| matches!(a, AlertContent::UnmatchedPurchase { .. }))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            for f in &c.factors[..last] {
+                let n = f.participant.as_bytes()[0];
+                prop_assert_eq!(mine(&before, n), mine(&after, n));
+            }
+            Ok(())
+        })
+        .expect("property");
+}
+
+#[test]
+fn fr_rec_05_adding_an_unmatched_purchase_never_creates_a_customer_alert_of_its_own() {
+    // the unmatched outstanding joins the program total only: over-advance, remittance, roll-forward and
+    // early-repayment alerts are exactly those of the run without it, and a concentration breach can only go away
+    runner(14)
+        .run(&any::<u64>(), |s| {
+            let c = build(s);
+            let before = actual(&evaluate_case(&c));
+            let mut more = c.factors.clone();
+            more[0].purchases.push(purchase(240, 252, 50, 5_000));
+            let after = actual(&run(&c.params, c.count, &c.supplier, &more).expect("evaluate"));
+            let strip = |e: &Expected| {
+                only(
+                    e,
+                    &[
+                        "over|",
+                        "remit|",
+                        "unknown|",
+                        "early|",
+                        "roll|",
+                        "notice:over",
+                        "notice:remit",
+                        "notice:roll",
+                        "notice:early",
+                        "notice:remittance_unknown",
+                    ],
+                )
+            };
+            prop_assert_eq!(strip(&before), strip(&after));
+            let conc = |e: &Expected| only(e, &["conc|"]).values().map(Vec::len).sum::<usize>();
+            prop_assert!(conc(&after) <= conc(&before));
+            Ok(())
+        })
+        .expect("property");
 }

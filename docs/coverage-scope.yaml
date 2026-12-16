@@ -240,3 +240,11 @@ files:
     lane: s4-l4wire
   - path: bin/factorcheck/src/delegates.rs
     lane: s4-l4wire
+  - path: crates/domain/src/reconciliation/check.rs
+    lane: s4-l4unmatched
+  - path: crates/domain/src/reconciliation/canon.rs
+    lane: s4-l4unmatched
+  - path: crates/enclave/src/lib.rs
+    lane: s4-l4unmatched
+  - path: crates/adapters/alertsink/src/lib.rs
+    lane: s4-l4unmatched

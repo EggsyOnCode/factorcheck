@@ -381,6 +381,8 @@ string_enum! {
         ConcentrationLimitBreach => "concentration_limit_breach",
         /// Payment state Unknown: reported as Unknown, never as a break (FR-REC-07).
         RemittanceUnknown => "remittance_unknown",
+        /// D-55: a purchase that matches no usable supplier invoice.
+        UnmatchedPurchase => "unmatched_purchase",
         /// "Run completed, no alerts" for an unaffected party (FR-REC-06).
         RunCompleted => "run_completed",
     }
@@ -470,6 +472,13 @@ pub enum AlertContent {
         /// The recipient's own purchases.
         purchase_ids: Vec<PurchaseId>,
     },
+    /// D-55, to the owning factor: its own purchases that match no usable supplier invoice. No customer, no bucket.
+    UnmatchedPurchase {
+        /// The recipient's own purchases, ascending.
+        purchase_ids: Vec<PurchaseId>,
+    },
+    /// D-55, to the supplier: some purchase is unmatched; no factor identity, purchase ID or count.
+    UnmatchedSupplier,
     /// D-29, to the supplier: alert type, customer pseudonym and bucketed ratio only.
     SupplierNotice {
         /// The alert type being notified.
@@ -496,6 +505,9 @@ impl AlertContent {
             AlertContent::RollForwardBreak { .. } => AlertKind::RollForwardBreakDetected,
             AlertContent::EarlyRepayment { .. } => AlertKind::EarlyRepaymentFlag,
             AlertContent::RemittanceUnknown { .. } => AlertKind::RemittanceUnknown,
+            AlertContent::UnmatchedPurchase { .. } | AlertContent::UnmatchedSupplier => {
+                AlertKind::UnmatchedPurchase
+            }
             AlertContent::SupplierNotice { kind, .. } => *kind,
             AlertContent::RunCompleted => AlertKind::RunCompleted,
         }

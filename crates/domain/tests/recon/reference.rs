@@ -1,5 +1,6 @@
-//! Brute-force reference for the checks, written independently of the engine from D-01, D-11, D-47 and
-//! D-s3-l3c-2: no shared helpers except the data types. Used by the property tests (I7 to I10).
+//! Brute-force reference for the checks, written independently of the engine from D-01, D-11, D-47,
+//! D-s3-l3c-2 and D-55 (a purchase that joins no usable invoice is reported to its factor, the supplier is told
+//! once, and its outstanding amount joins the program total only): no shared helpers except the data types. Used by the property tests (I7 to I10).
 
 use crate::common::*;
 use factorcheck_domain::reconciliation::{
@@ -88,6 +89,10 @@ pub fn describe(alert: &AlertContent) -> String {
             customer.to_hex(),
             bucket.map_or(String::new(), |b| b.index().to_string())
         ),
+        AlertContent::UnmatchedPurchase { purchase_ids } => {
+            format!("unmatched|{}", ids(purchase_ids))
+        }
+        AlertContent::UnmatchedSupplier => "unmatched-supplier".to_string(),
         other => format!("other|{other:?}"),
     }
 }
@@ -241,11 +246,46 @@ pub fn reference(p: &RunParams, count: u8, s: &SupplierInput, factors: &[FactorI
         }
         joined.push(j);
     }
-    let program_outstanding: i128 = joined
-        .iter()
-        .flatten()
-        .map(|j| j.purchase.outstanding.minor())
-        .sum();
+    // D-55: a purchase that no usable invoice of any customer claims is unmatched
+    let mut unmatched_outstanding: i128 = 0;
+    let mut any_unmatched = false;
+    for f in factors {
+        let mut ids = Vec::new();
+        for pu in &f.purchases {
+            let claimed = joined
+                .iter()
+                .flatten()
+                .any(|j| j.purchase.purchase_id == pu.purchase_id);
+            if !claimed {
+                ids.push(pu.purchase_id);
+                unmatched_outstanding += pu.outstanding.minor();
+            }
+        }
+        if !ids.is_empty() {
+            any_unmatched = true;
+            push(
+                &mut out,
+                participant_number(&f.participant),
+                format!(
+                    "unmatched|{}",
+                    sorted_ids(&ids)
+                        .iter()
+                        .map(PurchaseId::to_hex)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
+            );
+        }
+    }
+    if any_unmatched {
+        push(&mut out, supplier_n, "unmatched-supplier".to_string());
+    }
+    let program_outstanding: i128 = unmatched_outstanding
+        + joined
+            .iter()
+            .flatten()
+            .map(|j| j.purchase.outstanding.minor())
+            .sum::<i128>();
 
     for (c, j) in customers.iter().zip(&joined) {
         let affected_factors: Vec<u8> = {

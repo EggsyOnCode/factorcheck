@@ -324,8 +324,25 @@ pub(super) fn run(
         joins.push(joined);
     }
     let mut program_outstanding = 0i128;
+    let mut matched: BTreeSet<PurchaseId> = BTreeSet::new();
     for joined in joins.iter().flatten() {
         program_outstanding = add(program_outstanding, amount(&joined.purchase.outstanding))?;
+        matched.insert(joined.purchase.purchase_id);
+    }
+    // D-55: a purchase joined to no usable invoice is unmatched. Its outstanding counts in the program total
+    // only, never in a customer's outstanding.
+    let mut unmatched: Vec<(ParticipantId, Vec<PurchaseId>)> = Vec::new();
+    for factor in factors {
+        let mut ids = Vec::new();
+        for purchase in &factor.purchases {
+            if !matched.contains(&purchase.purchase_id) {
+                program_outstanding = add(program_outstanding, amount(&purchase.outstanding))?;
+                ids.push(purchase.purchase_id);
+            }
+        }
+        if !ids.is_empty() {
+            unmatched.push((factor.participant, sorted(ids)));
+        }
     }
 
     let mut sink = Sink {
@@ -345,6 +362,13 @@ pub(super) fn run(
             program_outstanding,
             &mut sink,
         )?;
+    }
+
+    if !unmatched.is_empty() {
+        for (factor, purchase_ids) in unmatched {
+            sink.push(factor, AlertContent::UnmatchedPurchase { purchase_ids });
+        }
+        sink.push(supplier.participant, AlertContent::UnmatchedSupplier);
     }
 
     Ok(sink

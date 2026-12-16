@@ -1,5 +1,6 @@
-//! FR-REC-04 (D-10; D-s3-l3c-3): purchases join to customer-side invoices on the tag (the tag map the enclave
-//! obtained for each supplier invoice key). A purchase whose tag matches no invoice is ignored. Inconsistent
+//! FR-REC-04 (D-10; D-s3-l3c-3, amended by D-55): purchases join to customer-side invoices on the tag (the tag
+//! map the enclave obtained for each supplier invoice key). A purchase whose tag matches no invoice is reported
+//! as unmatched (`fr_rec_04_unmatched.rs`), not ignored. Inconsistent
 //! inputs are `InvalidInput`: an invoice key without a tag, a purchase ID used twice, inputs of another run or
 //! program.
 
@@ -32,10 +33,21 @@ fn fr_rec_04_purchase_joins_the_invoice_with_the_same_tag() {
 }
 
 #[test]
-fn fr_rec_04_a_purchase_with_an_unknown_tag_is_ignored() {
+fn fr_rec_04_a_purchase_with_an_unknown_tag_is_reported_as_unmatched() {
+    // red-fix (D-55): was "ignored"; the purchase now reaches its factor as UnmatchedPurchase
     let s = supplier(vec![balanced(1, vec![invoice(1, 100)])]);
     let f = factor(1, vec![purchase(1, 9, 5000, 5000)]);
-    assert_no_alerts(&run_ok(1, &s, &[f]));
+    let out = run_ok(1, &s, &[f]);
+    assert_eq!(
+        single_alert(&out, 1),
+        &AlertContent::UnmatchedPurchase {
+            purchase_ids: vec![pid(1)]
+        }
+    );
+    assert_eq!(
+        single_alert(&out, SUPPLIER),
+        &AlertContent::UnmatchedSupplier
+    );
 }
 
 #[test]
@@ -43,7 +55,14 @@ fn fr_rec_04_the_key_epoch_is_part_of_the_tag() {
     let s = supplier(vec![balanced(1, vec![invoice(1, 100)])]);
     let mut p = purchase(1, 1, 5000, 5000);
     p.tag = Tag::new(*tag(1).value(), KeyEpoch::new(2));
-    assert_no_alerts(&run_ok(1, &s, &[factor(1, vec![p])]));
+    // red-fix (D-55): a tag of another epoch never joins, and is now reported as unmatched
+    let out = run_ok(1, &s, &[factor(1, vec![p])]);
+    assert_eq!(
+        single_alert(&out, 1),
+        &AlertContent::UnmatchedPurchase {
+            purchase_ids: vec![pid(1)]
+        }
+    );
 }
 
 #[test]

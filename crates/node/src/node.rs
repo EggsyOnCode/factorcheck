@@ -437,9 +437,13 @@ fn anchor_wiring(
     let state_dir = resolve(base, &config.state_dir);
     let mut signers = Vec::new();
     let mut addresses = [[0u8; 20]; 3];
-    for i in 0..config.operator_keys.len() {
+    for (i, slot) in addresses
+        .iter_mut()
+        .enumerate()
+        .take(config.operator_keys.len())
+    {
         let signer = open_signer(config, i, &state_dir, tag_log, &publisher)?;
-        addresses[i] = signer.address();
+        *slot = signer.address();
         signers.push(signer);
     }
     Ok(AnchorWiring {

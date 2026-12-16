@@ -61,12 +61,12 @@ tls: "1.2"
 request:
   method: GET
   path: /documents/{customer_invoice_ref}.xml
-disclosure: body                      # required; the only value: the response body is disclosed whole
+disclosure: response                  # required; the only value: the whole response (status line, headers, body) is disclosed as one range from byte 0 (D-s4-l4cxml-14)
 paid_status_reported: false           # optional, default false; true is refused (cXML does not report Paid, D-47)
 normalization_profile: retailer-a@3
 ```
 
 Rules: every key above except `paid_status_reported` is required; an unknown key fails at load; there is no
-`fields`, `status_map` or `redact` (the parser maps statuses and the body is disclosed whole). A body that names
+`fields`, `status_map` or `redact` (the parser maps statuses and the whole response is disclosed). The old value `body` (D-s4-l4cxml-1) is refused at load. A body that names
 a credential element (`SharedSecret`, `DigitalSignature`, `CredentialMac`) is never proved and never accepted
-(D-s4-l4cxml-2). The facts come from the proven bytes only.
+(D-s4-l4cxml-2). A response with a header outside the allowlist (content-type, content-length, connection, date, server, cache-control, last-modified) is never proved and never accepted (D-s4-l4cxml-14). The facts come from the proven body bytes only.

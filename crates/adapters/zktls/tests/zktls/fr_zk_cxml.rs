@@ -2,10 +2,11 @@
 //!
 //! Expected API (scaffold committed by the test author): `Prover::prove_document(&DocumentRequest)` and
 //! `DocumentVerifier::{new(roots_pem), verify(presentation, &notary_key, host, now, freshness)}` returning
-//! `VerifiedDocument { server_name, session_time, body }`. Disclosure (D-s4-l4cxml-1): exactly ONE received
-//! range, the response body from its first byte to the last byte of the received transcript, and nothing of the
-//! request; the verifier accepts no other layout (`VerifyError::FieldsMismatch`), and neither side lets a body
-//! that contains a credential element through. Every presentation below is real: real notary, real MPC-TLS
+//! `VerifiedDocument { server_name, session_time, body }`. Disclosure (D-s4-l4cxml-14, which amends D-s4-l4cxml-1):
+//! exactly ONE received range, the WHOLE received transcript from byte 0 to its last byte, and nothing of the
+//! request; the verifier checks the HTTP framing itself and accepts no other layout (`VerifyError::FieldsMismatch`),
+//! and neither side lets a body that contains a credential element through. The nested-document forgery and the
+//! framing attacks are in `l4cxml_nested.rs`. Every presentation below is real: real notary, real MPC-TLS
 //! session with the mock cXML network, and for the attacks an adversarial prover signed by the real notary.
 
 use super::common::{env, now_ms, p1, HOST as PORTAL_HOST};
@@ -25,11 +26,6 @@ fn served(name: &str) -> Vec<u8> {
         .unwrap_or_else(|| panic!("document {name}"))
         .1
         .into_bytes()
-}
-
-/// Start of the response body in a received transcript.
-fn body_start(received: &[u8]) -> usize {
-    find(received, b"\r\n\r\n") + 4
 }
 
 // ---- FR-ZK-01 -----------------------------------------------------------------------------------------------
@@ -138,7 +134,10 @@ fn fr_zk_02_cxml_the_presentation_never_contains_a_credential() {
 }
 
 #[test]
-fn fr_zk_02_cxml_nothing_of_the_request_is_revealed_and_the_body_alone_is_revealed_whole() {
+fn fr_zk_02_cxml_nothing_of_the_request_is_revealed_and_the_whole_response_is_revealed_from_byte_zero(
+) {
+    // red-fix (D-s4-l4cxml-14): D-s4-l4cxml-1 revealed the body alone, which cannot tell a genuine body start from
+    // a nested document echoed inside the body; the whole response from byte 0 can.
     let bytes = honest("INV-1001.xml");
     let r = revealed(&bytes, &net().ca_pem);
     assert!(
@@ -146,21 +145,23 @@ fn fr_zk_02_cxml_nothing_of_the_request_is_revealed_and_the_body_alone_is_reveal
         "no request byte is disclosed: {:?}",
         r.sent
     );
-    // Undisclosed bytes come back as zeros, so the head cannot be searched: the body starts where
-    // the single revealed range starts, and everything before it must be hidden (zeros).
-    let body = served("INV-1001.xml");
-    let start = r.received_len - body.len();
-    assert!(start > 0, "the response head precedes the body");
-    assert!(
-        r.received_text[..start].iter().all(|b| *b == 0),
-        "the response head stays hidden"
-    );
     assert_eq!(
         r.received,
-        vec![start..r.received_len],
-        "one range: the response body to the end of the transcript"
+        vec![0..r.received_len],
+        "one range: the whole response, byte 0 to the end of the transcript"
     );
-    assert_eq!(&r.received_text[start..], body.as_slice());
+    let body = served("INV-1001.xml");
+    assert!(r.received_text.starts_with(b"HTTP/1.1 200"));
+    assert_eq!(
+        &r.received_text[r.received_len - body.len()..],
+        body.as_slice()
+    );
+    assert!(
+        r.received_text[..r.received_len - body.len()]
+            .windows(4)
+            .any(|w| w == b"\r\n\r\n"),
+        "the head is disclosed and ends in an empty line"
+    );
 }
 
 #[test]
@@ -282,8 +283,9 @@ fn fr_zk_03_cxml_a_portal_presentation_with_field_spans_is_not_a_document() {
 
 // ---- FR-SRC-06: what partial disclosure must never be able to do ----------------------------------------------
 
+/// The honest layout (D-s4-l4cxml-14, red-fix of D-s4-l4cxml-1): the whole transcript.
 fn body_range(received: &[u8]) -> std::ops::Range<usize> {
-    body_start(received)..received.len()
+    0..received.len()
 }
 
 fn attack(name: &str, ranges: impl FnOnce(&[u8]) -> Vec<std::ops::Range<usize>>) -> Vec<u8> {
@@ -403,12 +405,12 @@ fn fr_src_06_cxml_attack_a_hidden_comment_or_cdata_is_rejected() {
 fn fr_src_06_cxml_attack_a_prefix_that_hides_the_tail_is_rejected() {
     let bytes = attack("TWO.xml", |received| {
         let cut = find(received, b"<StatusUpdateRequest>");
-        one(body_start(received)..cut)
+        one(0..cut)
     });
     assert!(verify(&bytes).is_err(), "a body that stops early");
     let bytes = attack("TWO.xml", |received| {
         let cut = received.len() - b"</Request>\n</cXML>\n".len();
-        one(body_start(received)..cut)
+        one(0..cut)
     });
     assert_eq!(verify(&bytes), Err(VerifyError::FieldsMismatch));
 }
@@ -433,25 +435,19 @@ fn fr_src_06_cxml_attack_a_suffix_that_hides_the_start_is_rejected() {
 }
 
 #[test]
-fn fr_src_06_cxml_attack_revealing_more_than_the_body_is_rejected() {
-    // Request bytes (the credentials!), response headers (a cookie could sit there) or the status line.
+fn fr_src_06_cxml_attack_revealing_a_request_is_rejected() {
+    // red-fix (D-s4-l4cxml-14): revealing the response head and every received byte is now the honest layout; what
+    // must never be disclosed is a request byte (the credentials!), alone or with the whole response.
     let sent_too = evil("INV-1001.xml", |sent, received| Reveal {
         sent: one(0..sent.len()),
         received: vec![body_range(received)],
     });
     assert_eq!(verify(&sent_too), Err(VerifyError::FieldsMismatch));
-    let everything = attack("INV-1001.xml", |received| one(0..received.len()));
-    assert_eq!(verify(&everything), Err(VerifyError::FieldsMismatch));
-    let status_line = attack("INV-1001.xml", |received| {
-        let eol = find(received, b"\r\n") + 2;
-        vec![0..eol, body_range(received)]
+    let sent_only = evil("INV-1001.xml", |sent, _| Reveal {
+        sent: one(0..sent.len()),
+        received: vec![],
     });
-    assert_eq!(verify(&status_line), Err(VerifyError::FieldsMismatch));
-    let header_line = attack("INV-1001.xml", |received| {
-        let at = find(received, b"Content-Length");
-        vec![at..at + 10, body_range(received)]
-    });
-    assert_eq!(verify(&header_line), Err(VerifyError::FieldsMismatch));
+    assert_eq!(verify(&sent_only), Err(VerifyError::FieldsMismatch));
 }
 
 #[test]

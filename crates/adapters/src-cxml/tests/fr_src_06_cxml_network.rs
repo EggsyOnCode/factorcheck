@@ -41,6 +41,10 @@ use factorcheck_src_cxml::{
     CxmlPresentationVerifier,
 };
 use factorcheck_zktls::{DocumentRequest, Prover, ProverConfig};
+#[path = "../../zktls/tests/zktls/evil_prover.rs"]
+mod evil_prover;
+#[path = "../../zktls/tests/zktls/forge_docs.rs"]
+mod forge_docs;
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -104,6 +108,10 @@ fn status(id: &str, kind: &str, paid: Option<(&str, &str)>) -> String {
 fn documents() -> Vec<(&'static str, String)> {
     let both = |inv: String, st: String| cxml("", &format!("{inv}\n{st}"), "");
     vec![
+        // Genuine messages that echo supplier text holding a nested forged document (D-s4-l4cxml-14).
+        ("FORGE-CDATA.xml", forge_docs::genuine_cdata()),
+        ("FORGE-COMMENT.xml", forge_docs::genuine_comment()),
+        ("FORGE-HEAD.xml", forge_docs::genuine_fake_head()),
         (
             "INV-1001.xml",
             both(
@@ -295,7 +303,7 @@ fn freshness() -> FreshnessLimit {
 
 fn network_yaml(path: &str) -> String {
     format!(
-        "adapter: {SOURCE}\nkind: cxml_network\nhost: {HOST}\ntls: \"1.2\"\nrequest:\n  method: GET\n  path: {path}\ndisclosure: body\npaid_status_reported: false\nnormalization_profile: retailer-a@3\n"
+        "adapter: {SOURCE}\nkind: cxml_network\nhost: {HOST}\ntls: \"1.2\"\nrequest:\n  method: GET\n  path: {path}\ndisclosure: response\npaid_status_reported: false\nnormalization_profile: retailer-a@3\n"
     )
 }
 
@@ -450,6 +458,10 @@ fn fr_src_06_cxml_shipped_network_file_parses() {
     assert_eq!(c.method, "GET");
     assert_eq!(c.path, "/documents/{customer_invoice_ref}.xml");
     assert!(!c.paid_status_reported, "cXML does not report Paid (D-47)");
+    assert!(
+        text.lines().any(|l| l.trim() == "disclosure: response"),
+        "the whole response is disclosed (D-s4-l4cxml-14)"
+    );
     assert_eq!(c.normalization_profile, "retailer-a@3");
     assert!(
         c.resolve_customer(&root().join("config/normalization"))
@@ -491,10 +503,17 @@ fn fr_src_06_cxml_config_rejects_every_invalid_file() {
             good.replace("host: cxml.test", "host: \"\""),
         ),
         (
-            "a disclosure other than the whole body",
-            good.replace("disclosure: body", "disclosure: fields"),
+            "a disclosure other than the whole response",
+            good.replace("disclosure: response", "disclosure: fields"),
         ),
-        ("no disclosure key", good.replace("disclosure: body\n", "")),
+        (
+            "the body-only disclosure of D-s4-l4cxml-1 (amended by D-s4-l4cxml-14)",
+            good.replace("disclosure: response", "disclosure: body"),
+        ),
+        (
+            "no disclosure key",
+            good.replace("disclosure: response\n", ""),
+        ),
         (
             "a field map (a cXML body has none)",
             format!("{good}fields:\n  po_no: $.x\n"),
@@ -955,4 +974,123 @@ fn fr_src_06_cxml_the_same_message_without_a_presentation_is_grade_b() {
     // The unproven parser leaves the approved amount open; only the proven route approves it (D-s4-l4cxml-6).
     assert_eq!(facts(&unproven).len(), facts(&proven).len());
     assert_eq!(invoice_fact(&facts(&unproven)).approved_amount, None);
+}
+
+// ---- the nested-document forgery at the verifier level (D-s4-l4cxml-14) -------------------------------------------
+
+const FORGE_DOCS: [&str; 3] = ["FORGE-CDATA.xml", "FORGE-COMMENT.xml", "FORGE-HEAD.xml"];
+
+/// What the forged tail of `name` would say, by the parser alone (no presentation involved): the attack is only
+/// interesting if its bytes carry facts that differ from the genuine message.
+#[test]
+fn fr_src_06_cxml_nested_the_forged_tail_carries_forged_facts_the_genuine_message_does_not() {
+    for name in FORGE_DOCS {
+        let text = String::from_utf8(served(name)).expect("utf-8");
+        let at = text
+            .find(forge_docs::NESTED_START)
+            .expect("nested document");
+        let forged = parsed_facts(&text.as_bytes()[at..]);
+        let i = invoice_fact(&forged);
+        assert_eq!(
+            i.po_no,
+            PoNumber::new(forge_docs::FORGED_PO).expect("po"),
+            "{name}"
+        );
+        assert_eq!(i.original_amount, Some(usd(999_900)), "{name}");
+        assert_eq!(forge_docs::FORGED_GROSS, "9999.00");
+        assert_eq!(
+            status_fact(&forged).status,
+            InvoiceStatus::Approved,
+            "{name}"
+        );
+        let genuine = parsed_facts(text.as_bytes());
+        assert_eq!(
+            invoice_fact(&genuine).po_no,
+            PoNumber::new(forge_docs::GENUINE_PO).expect("po"),
+            "{name}"
+        );
+        assert_eq!(invoice_fact(&genuine).original_amount, Some(usd(125_050)));
+        assert_eq!(forge_docs::GENUINE_GROSS, "1250.50");
+        assert_eq!(
+            status_fact(&genuine).status,
+            InvoiceStatus::Rejected,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn fr_src_06_cxml_nested_control_the_honest_presentation_says_only_the_genuine_facts() {
+    for name in FORGE_DOCS {
+        let out = verify_doc(name).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let i = invoice_fact(&out.facts);
+        assert_eq!(
+            i.po_no,
+            PoNumber::new(forge_docs::GENUINE_PO).expect("po"),
+            "{name}"
+        );
+        assert_eq!(i.original_amount, Some(usd(125_050)), "{name}");
+        assert_eq!(
+            i.approved_amount, None,
+            "{name}: a rejected invoice approves nothing"
+        );
+        assert_eq!(
+            status_fact(&out.facts).status,
+            InvoiceStatus::Rejected,
+            "{name}"
+        );
+    }
+}
+
+/// A modified prover: a real session, a real notary signature, and a revealed range from the nested `<cXML` to the
+/// end of the transcript.
+fn forged_presentation(name: &str) -> Vec<u8> {
+    let e = env();
+    let credentials = runtime().credentials;
+    evil_prover::evil_against(
+        &evil_prover::Target {
+            notary_addr: e.notary_addr,
+            server_addr: e.net,
+            ca_pem: &e.ca_pem,
+            host: HOST,
+            path: &format!("/documents/{name}"),
+            credentials: &credentials,
+        },
+        |_, received| {
+            let marker = forge_docs::NESTED_START.as_bytes();
+            let at = received
+                .windows(marker.len())
+                .position(|w| w == marker)
+                .expect("the nested document is in the transcript");
+            evil_prover::Reveal {
+                sent: vec![],
+                received: std::iter::once(at..received.len()).collect(),
+            }
+        },
+    )
+}
+
+#[test]
+fn fr_src_06_cxml_attack_a_nested_forged_invoice_never_becomes_evidence() {
+    for name in FORGE_DOCS {
+        let bytes = forged_presentation(name);
+        let got = verifier().verify(&blob(bytes), &expectation());
+        assert_eq!(
+            got.as_ref().err(),
+            Some(&VerifyError::FieldsMismatch),
+            "{name}: a presentation of a tail of the transcript is rejected; accepted facts: {:?}",
+            got.as_ref().map(|v| &v.facts)
+        );
+    }
+}
+
+#[test]
+fn fr_src_06_cxml_nested_fake_http_head_text_is_just_text_of_the_genuine_message() {
+    let text = String::from_utf8(served("FORGE-HEAD.xml")).expect("utf-8");
+    assert!(text.contains(forge_docs::FAKE_HEAD));
+    let out = verify_doc("FORGE-HEAD.xml").expect("an honest presentation of the genuine message");
+    assert_eq!(
+        invoice_fact(&out.facts).po_no,
+        PoNumber::new(forge_docs::GENUINE_PO).expect("po")
+    );
 }

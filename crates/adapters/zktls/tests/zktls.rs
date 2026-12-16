@@ -14,6 +14,10 @@
 mod common;
 #[path = "zktls/cxml_support.rs"]
 mod cxml_support;
+#[path = "zktls/evil_prover.rs"]
+mod evil_prover;
+#[path = "zktls/forge_docs.rs"]
+mod forge_docs;
 #[path = "zktls/fr_zk_01.rs"]
 mod fr_zk_01;
 #[path = "zktls/fr_zk_02.rs"]
@@ -28,9 +32,13 @@ mod fr_zk_05;
 mod fr_zk_cxml;
 #[path = "zktls/jsonpath.rs"]
 mod jsonpath;
+#[path = "zktls/l4cxml_nested.rs"]
+mod l4cxml_nested;
 #[path = "zktls/l4tidy_forge.rs"]
 mod l4tidy_forge;
 #[path = "zktls/l4tidy_jsonpath.rs"]
 mod l4tidy_jsonpath;
 #[path = "zktls/mapping.rs"]
 mod mapping;
+#[path = "zktls/raw_net.rs"]
+mod raw_net;

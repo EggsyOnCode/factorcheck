@@ -1355,6 +1355,8 @@ dependencies = [
 name = "factorcheck-src-cxml"
 version = "0.0.0"
 dependencies = [
+ "bincode",
+ "ed25519-dalek",
  "factorcheck-domain",
  "factorcheck-mock-cxml-network",
  "factorcheck-mock-portal",
@@ -1362,11 +1364,16 @@ dependencies = [
  "factorcheck-notary",
  "factorcheck-ports",
  "factorcheck-zktls",
+ "futures",
  "proptest",
  "quick-xml",
+ "rustls-pki-types",
  "serde",
  "serde-saphyr",
  "sha2",
+ "tlsn",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -1478,6 +1485,7 @@ dependencies = [
  "futures",
  "proptest",
  "quick-xml",
+ "rustls",
  "rustls-pki-types",
  "serde",
  "sha2",

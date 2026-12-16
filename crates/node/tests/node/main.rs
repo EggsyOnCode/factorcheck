@@ -18,6 +18,7 @@ mod fr_reg_05_node;
 mod fr_reg_06_node_membership;
 mod fr_reg_06_node_run_elements;
 mod fr_src_02_node_source_type;
+mod fr_src_02_node_supplier_system;
 mod fr_src_06_node_cxml;
 mod fr_zk_03_node_facts;
 mod fr_zk_03_node_verify;

@@ -47,6 +47,8 @@ fn digest(salt: &[u8; 32], key: &[u8; 32]) -> [u8; 32] {
 /// A reference format learned from one example: text before the last digit run, the zero-padded width of the run
 /// (0 when the run is not zero-padded) and the text after it (D-s6-l6a-9).
 struct Template {
+    /// The numeric value of the digit run of the example.
+    ordinal: u64,
     prefix: String,
     width: usize,
     suffix: String,
@@ -62,6 +64,7 @@ impl Template {
             .map_or(0, |p| p + 1);
         let padded = bytes[start] == b'0' && end - start > 1;
         Some(Template {
+            ordinal: example[start..end].parse().ok()?,
             prefix: example[..start].to_string(),
             width: if padded { end - start } else { 0 },
             suffix: example[end..].to_string(),
@@ -79,8 +82,9 @@ impl Template {
     }
 }
 
-/// Runs the enumeration attack: the attacker holds the salt, enumerates the grid of PO ordinals by reference
-/// ordinals for every customer it has invoices of, and looks each digest up among the registrations of others.
+/// Runs the enumeration attack: the attacker holds the salt, sweeps a grid of PO ordinals by reference ordinals
+/// centred on the ordinals it has seen, for every customer it has invoices of, and looks each digest up among the
+/// registrations of others.
 fn enumerate(
     model: &Model<'_>,
     salt: &[u8; 32],
@@ -88,7 +92,6 @@ fn enumerate(
     attacker: &str,
     guesses: u64,
 ) -> Result<(Enumeration, BTreeSet<[u8; 32]>), HarnessError> {
-    let side = guesses.isqrt();
     let others: BTreeMap<[u8; 32], &Attempt> = registry
         .iter()
         .map(|(d, i)| (*d, &model.attempts[*i]))
@@ -114,7 +117,19 @@ fn enumerate(
     } else {
         own
     };
+    // The guess budget is shared by the customers the attacker attacks (one window each).
+    let mut windows = Vec::new();
+    let mut seen = BTreeSet::new();
     for handle in examples {
+        let Some(def) = model.scenario.invoices.iter().find(|d| d.handle == handle) else {
+            continue;
+        };
+        if seen.insert(def.customer.as_str()) {
+            windows.push(handle);
+        }
+    }
+    let side = (guesses / (windows.len().max(1) as u64)).isqrt();
+    for handle in windows {
         let Some(def) = model.scenario.invoices.iter().find(|d| d.handle == handle) else {
             continue;
         };
@@ -131,14 +146,16 @@ fn enumerate(
             .book
             .customer(&def.customer)
             .ok_or_else(|| world_error("invoice customer"))?;
-        let pos: Vec<_> = (1..=side)
+        let po_start = po.ordinal.saturating_sub(side / 2).max(1);
+        let ref_start = reference.ordinal.saturating_sub(side / 2).max(1);
+        let pos: Vec<_> = (po_start..po_start + side)
             .map(|n| {
                 PoNumber::new(&po.render(n))
                     .ok()
                     .and_then(|p| profile.normalize_po(&p).ok())
             })
             .collect();
-        let refs: Vec<_> = (1..=side)
+        let refs: Vec<_> = (ref_start..ref_start + side)
             .map(|n| {
                 CustomerInvoiceRef::new(&reference.render(n))
                     .ok()

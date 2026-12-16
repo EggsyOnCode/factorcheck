@@ -237,6 +237,14 @@ fn count_unmatched(alerts: &[Value]) -> usize {
         .count()
 }
 
+fn unmatched_alerts(alerts: &[Value]) -> Vec<Value> {
+    alerts
+        .iter()
+        .filter(|a| a["kind"] == "unmatched_purchase")
+        .cloned()
+        .collect()
+}
+
 #[test]
 fn fr_rec_04_node_control_matched_purchases_raise_no_unmatched_alert() {
     let fx = world_with(&Opts::new());
@@ -287,7 +295,9 @@ fn fr_rec_04_node_a_purchase_whose_proof_the_enclave_rejects_is_unmatched() {
     assert_eq!(o.state, "published");
     assert_eq!(o.f1, vec![unmatched_of(F1_PURCHASE)]);
     assert_eq!(o.f2, Vec::<Value>::new(), "the other factor learns nothing");
-    assert_eq!(o.supplier, vec![supplier_notice()]);
+    // the supplier's claimed closing receivable is unmatched by any usable invoice, so I10 (unchanged by D-55)
+    // adds its own roll-forward notice; the unmatched notice is exactly one
+    assert_eq!(unmatched_alerts(&o.supplier), vec![supplier_notice()]);
 }
 
 #[test]
@@ -295,7 +305,9 @@ fn fr_rec_04_node_a_supplier_that_files_no_evidence_leaves_the_purchase_unmatche
     let fx = world_with(&Opts::new());
     let o = run_all(&fx, Vec::new(), TagOf::Listed, None);
     assert_eq!(o.f1, vec![unmatched_of(F1_PURCHASE)]);
-    assert_eq!(o.supplier, vec![supplier_notice()]);
+    // the supplier's claimed closing receivable is unmatched by any usable invoice, so I10 (unchanged by D-55)
+    // adds its own roll-forward notice; the unmatched notice is exactly one
+    assert_eq!(unmatched_alerts(&o.supplier), vec![supplier_notice()]);
 }
 
 #[test]

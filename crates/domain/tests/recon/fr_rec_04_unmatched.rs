@@ -53,8 +53,10 @@ fn fr_rec_04_every_way_of_matching_no_usable_invoice_is_unmatched() {
         ("tag of another epoch", base(), other_epoch),
         (
             "proof does not verify",
-            supplier(vec![balanced(
+            supplier(vec![section(
                 1,
+                0,
+                0,
                 vec![with_evidence(
                     invoice(1, 1000),
                     vec![evidence(b"forged", true)],
@@ -100,7 +102,8 @@ fn fr_rec_04_every_way_of_matching_no_usable_invoice_is_unmatched() {
 #[test]
 fn fr_rec_04_a_proof_of_another_key_leaves_the_purchase_unmatched() {
     // the proof verifies but names invoice 9, so the entry for key 1 is not usable and tag(1) joins nothing
-    let (mut verifier, s) = honest(&base());
+    // closing 0: no usable invoice, so I10 stays quiet and the unmatched notice is the only alert
+    let (mut verifier, s) = honest(&supplier(vec![section(1, 0, 0, vec![invoice(1, 1000)])]));
     for facts in verifier.proven.values_mut() {
         facts.invoice_key = ikey(9);
     }
@@ -232,13 +235,14 @@ fn fr_alr_02_the_supplier_notice_does_not_change_with_the_number_of_unmatched_pu
 
 #[test]
 fn fr_alr_02_the_supplier_output_names_no_factor_and_no_purchase() {
-    let f1 = factor(1, vec![purchase(0x51, 2, 10, 10)]);
+    // ids distinct from the run id (01..) and program id (02..) that every output carries
+    let f1 = factor(0x41, vec![purchase(0x51, 2, 10, 10)]);
     let f2 = factor(0x52, vec![purchase(0x53, 3, 10, 10)]);
     let out = run_ok(1, &base(), &[f1, f2]);
     let t = text(output_for(&out, SUPPLIER));
     assert!(t.contains("\"kind\":\"unmatched_purchase\""), "{t}");
     for hidden in [
-        who(1).to_hex(),
+        who(0x41).to_hex(),
         who(0x52).to_hex(),
         pid(0x51).to_hex(),
         pid(0x53).to_hex(),
@@ -249,13 +253,14 @@ fn fr_alr_02_the_supplier_output_names_no_factor_and_no_purchase() {
 
 #[test]
 fn i7_the_unmatched_alert_of_a_factor_holds_only_its_own_purchase_ids() {
-    let f1 = factor(1, vec![purchase(1, 2, 10, 10)]);
-    let f2 = factor(2, vec![purchase(2, 3, 10, 10)]);
+    // ids distinct from the run id (01..) and program id (02..) that every output carries
+    let f1 = factor(1, vec![purchase(0x51, 2, 10, 10)]);
+    let f2 = factor(2, vec![purchase(0x52, 3, 10, 10)]);
     let out = run_ok(1, &base(), &[f1, f2]);
-    assert_eq!(alerts_of(&out, 1), &[unmatched(&[1])]);
-    assert_eq!(alerts_of(&out, 2), &[unmatched(&[2])]);
-    assert!(!text(output_for(&out, 1)).contains(&pid(2).to_hex()));
-    assert!(!text(output_for(&out, 2)).contains(&pid(1).to_hex()));
+    assert_eq!(alerts_of(&out, 1), &[unmatched(&[0x51])]);
+    assert_eq!(alerts_of(&out, 2), &[unmatched(&[0x52])]);
+    assert!(!text(output_for(&out, 1)).contains(&pid(0x52).to_hex()));
+    assert!(!text(output_for(&out, 2)).contains(&pid(0x51).to_hex()));
 }
 
 #[test]

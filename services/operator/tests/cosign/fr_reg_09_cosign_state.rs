@@ -12,15 +12,17 @@ fn fr_reg_09_state_a_restart_keeps_what_was_signed() {
     let path = state_path("restart");
     let first = {
         let op = operator_over(&log, &path);
-        assert_signed(&propose(&op, &log, 3, 1), 3, &log.root(3), 1)
+        assert_signed(&propose_unpublished(&op, &log, 3, 1), 3, &log.root(3), 1)
     };
     let op = operator_over(&log, &path);
-    // the same proposal is answered again with the same signature
+    // the same proposal (not yet on the chain) is answered again with the same signature
     assert_eq!(
-        assert_signed(&propose(&op, &log, 3, 1), 3, &log.root(3), 1),
+        assert_signed(&propose_unpublished(&op, &log, 3, 1), 3, &log.root(3), 1),
         first
     );
-    // nonce 1 is still pinned to size 3
+    // the anchor is published; nonce 1 is now the chain's (D-s5-l5c-1: nonce must be chain + 1)
+    log.chain().publish_raw(1, 3, &log.root(3), 1);
+    assert_refused(&propose(&op, &log, 3, 1));
     log.grow_to(1, 6);
     assert_refused(&propose(&op, &log, 6, 1));
     // and the chain continues with nonce 2

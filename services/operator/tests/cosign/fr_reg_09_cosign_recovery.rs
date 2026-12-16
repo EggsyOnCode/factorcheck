@@ -61,8 +61,9 @@ fn fr_reg_09_recover_three_operators_one_down_for_an_anchor_signs_when_another_g
         &log.root(3),
         1,
     );
-    assert_signed(
+    assert_signed_by(
         &propose_unpublished(&ops[1], &log, 3, 1),
+        &ADDRESS_2,
         3,
         &log.root(3),
         1,
@@ -71,9 +72,9 @@ fn fr_reg_09_recover_three_operators_one_down_for_an_anchor_signs_when_another_g
     // anchor 2: operator 1 is down, operators 2 and 3 are needed
     log.grow_to(1, 8);
     let second = propose_unpublished(&ops[1], &log, 8, 2);
-    assert_signed(&second, 8, &log.root(8), 2);
+    assert_signed_by(&second, &ADDRESS_2, 8, &log.root(8), 2);
     let third = propose_unpublished(&ops[2], &log, 8, 2);
-    assert_eq!(third.status, 200, "{}", third.body);
+    assert_signed_by(&third, &ADDRESS_3, 8, &log.root(8), 2);
     assert_ne!(signer_of(&second), signer_of(&third));
 }
 
@@ -88,13 +89,15 @@ fn fr_reg_09_recover_after_a_failed_publish_the_new_head_is_signed_at_the_same_n
         .map(|(i, k)| operator_keyed(&log, &state_path(&format!("failed-{i}")), k))
         .collect();
     // all three signed (3, nonce 1) and the publish failed: the chain has nothing
-    for op in &ops {
-        assert_signed(&propose_unpublished(op, &log, 3, 1), 3, &log.root(3), 1);
+    for (op, address) in ops.iter().zip([&ADDRESS_1, &ADDRESS_2, &ADDRESS_3]) {
+        let r = propose_unpublished(op, &log, 3, 1);
+        assert_signed_by(&r, address, 3, &log.root(3), 1);
     }
     assert_eq!(log.chain().latest_nonce(), 0);
     log.grow_to(1, 6);
-    for op in &ops {
-        assert_signed(&propose_unpublished(op, &log, 6, 1), 6, &log.root(6), 1);
+    for (op, address) in ops.iter().zip([&ADDRESS_1, &ADDRESS_2, &ADDRESS_3]) {
+        let r = propose_unpublished(op, &log, 6, 1);
+        assert_signed_by(&r, address, 6, &log.root(6), 1);
     }
 }
 
@@ -107,7 +110,13 @@ fn fr_reg_09_recover_after_only_one_operator_signed_the_next_head_is_signed_by_i
     log.grow_to(1, 5);
     // operator 2 returns and operator 1 is asked again for the new head: both sign it for nonce 1
     assert_signed(&propose_unpublished(&one, &log, 5, 1), 5, &log.root(5), 1);
-    assert_signed(&propose_unpublished(&two, &log, 5, 1), 5, &log.root(5), 1);
+    assert_signed_by(
+        &propose_unpublished(&two, &log, 5, 1),
+        &ADDRESS_2,
+        5,
+        &log.root(5),
+        1,
+    );
 }
 
 #[test]

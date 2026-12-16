@@ -48,8 +48,9 @@ fn fr_reg_09_cosign_identical_proposal_is_answered_again_with_the_same_signature
     let log = SwapLog::new(1, 4);
     let op = operator_over(&log, &state_path("idem"));
     let root = log.root(4);
-    let first = assert_signed(&propose(&op, &log, 4, 1), 4, &root, 1);
-    let second = assert_signed(&propose(&op, &log, 4, 1), 4, &root, 1);
+    let first = assert_signed(&propose_unpublished(&op, &log, 4, 1), 4, &root, 1);
+    // the repeat is not published: once the chain holds nonce 1 a repeat is refused (D-s5-l5c-1)
+    let second = assert_signed(&propose_unpublished(&op, &log, 4, 1), 4, &root, 1);
     assert_eq!(first, second);
 }
 

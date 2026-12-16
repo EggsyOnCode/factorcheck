@@ -38,6 +38,16 @@ pub const ADDRESS_1: [u8; 20] = [
 pub const KEY_2: &str = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a";
 pub const KEY_3: &str = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6";
 
+/// Addresses of KEY_2 and KEY_3 (Anvil accounts 2 and 3).
+pub const ADDRESS_2: [u8; 20] = [
+    0x3C, 0x44, 0xcd, 0xdd, 0xB6, 0xa9, 0x00, 0xfa, 0x2b, 0x58, 0x5d, 0xd2, 0x99, 0xe0, 0x3d, 0x12,
+    0xFA, 0x42, 0x93, 0xBC,
+];
+pub const ADDRESS_3: [u8; 20] = [
+    0x90, 0xF7, 0x9b, 0xf6, 0xEB, 0x2c, 0x4f, 0x87, 0x03, 0x65, 0xE7, 0x85, 0x98, 0x2E, 0x1f, 0x10,
+    0x1E, 0x93, 0xb9, 0x06,
+];
+
 pub fn program() -> ProgramId {
     ProgramId::from_bytes([7; 32])
 }
@@ -409,11 +419,22 @@ pub fn json_of(r: &HttpResponse) -> Value {
 
 /// Asserts a 200 answer, checks signer and signature against the independent digest, and returns the signature.
 pub fn assert_signed(r: &HttpResponse, size: u64, root: &[u8; 32], nonce: u64) -> Vec<u8> {
+    assert_signed_by(r, &ADDRESS_1, size, root, nonce)
+}
+
+/// Like [`assert_signed`] for the operator whose anchor key has address `expected`.
+pub fn assert_signed_by(
+    r: &HttpResponse,
+    expected: &[u8; 20],
+    size: u64,
+    root: &[u8; 32],
+    nonce: u64,
+) -> Vec<u8> {
     assert_eq!(r.status, 200, "{}", r.body);
     let j = json_of(r);
     let signer = unhex(j["signer"].as_str().expect("signer"));
     let signature = unhex(j["signature"].as_str().expect("signature"));
-    assert_eq!(signer, ADDRESS_1.to_vec());
+    assert_eq!(signer, expected.to_vec());
     let digest = ref_digest(&program(), 1, size, root, nonce);
     assert_eq!(recover(&digest, &signature).to_vec(), signer);
     signature

@@ -10,13 +10,14 @@ use factorcheck_domain::shared::{MerkleRoot, ProgramId, TreeSize};
 use factorcheck_ports::{AnchorSignature, PortError, TagLogStore};
 use k256::ecdsa::{RecoveryId, SigningKey};
 use sha3::{Digest, Keccak256};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use zeroize::Zeroizing;
 
 const MAGIC: &[u8; 8] = b"FCANCHR1";
 const RECORD: usize = 32 + 4 + 8 + 32 + 8;
-const HEADER: usize = 8 + 8 + 20 + 1;
+const HEADER: usize = 8 + 8 + 20 + 4;
 
 /// The operator's secp256k1 anchor key. Zeroized on drop; `Debug` is redacted.
 pub struct AnchorKey {
@@ -134,7 +135,7 @@ pub struct AnchorSigner {
     key: AnchorKey,
     log: Arc<dyn TagLogStore + Send + Sync>,
     path: PathBuf,
-    last: Mutex<Option<Signed>>,
+    last: Mutex<BTreeMap<[u8; 32], Signed>>,
 }
 
 impl std::fmt::Debug for AnchorSigner {
@@ -145,21 +146,18 @@ impl std::fmt::Debug for AnchorSigner {
     }
 }
 
-fn encode(chain_id: u64, contract: &[u8; 20], last: &Option<Signed>) -> Vec<u8> {
-    let mut out = Vec::with_capacity(HEADER + RECORD + 32);
+fn encode(chain_id: u64, contract: &[u8; 20], last: &BTreeMap<[u8; 32], Signed>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(HEADER + RECORD * last.len() + 32);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&chain_id.to_be_bytes());
     out.extend_from_slice(contract);
-    match last {
-        None => out.push(0),
-        Some(s) => {
-            out.push(1);
-            out.extend_from_slice(&s.program);
-            out.extend_from_slice(&s.epoch.to_be_bytes());
-            out.extend_from_slice(&s.size.to_be_bytes());
-            out.extend_from_slice(&s.root);
-            out.extend_from_slice(&s.nonce.to_be_bytes());
-        }
+    out.extend_from_slice(&u32::try_from(last.len()).unwrap_or(u32::MAX).to_be_bytes());
+    for s in last.values() {
+        out.extend_from_slice(&s.program);
+        out.extend_from_slice(&s.epoch.to_be_bytes());
+        out.extend_from_slice(&s.size.to_be_bytes());
+        out.extend_from_slice(&s.root);
+        out.extend_from_slice(&s.nonce.to_be_bytes());
     }
     let sum = keccak(&out);
     out.extend_from_slice(&sum);
@@ -170,7 +168,11 @@ fn array<const N: usize>(bytes: &[u8]) -> Result<[u8; N], PortError> {
     bytes.try_into().map_err(|_| PortError::Integrity)
 }
 
-fn decode(bytes: &[u8], chain_id: u64, contract: &[u8; 20]) -> Result<Option<Signed>, PortError> {
+fn decode(
+    bytes: &[u8],
+    chain_id: u64,
+    contract: &[u8; 20],
+) -> Result<BTreeMap<[u8; 32], Signed>, PortError> {
     if bytes.len() < HEADER + 32 || &bytes[..8] != MAGIC {
         return Err(PortError::Integrity);
     }
@@ -181,20 +183,25 @@ fn decode(bytes: &[u8], chain_id: u64, contract: &[u8; 20]) -> Result<Option<Sig
     if u64::from_be_bytes(array(&body[8..16])?) != chain_id || body[16..36] != contract[..] {
         return Err(PortError::Integrity);
     }
-    match (body[36], body.len() - HEADER) {
-        (0, 0) => Ok(None),
-        (1, RECORD) => {
-            let r = &body[HEADER..];
-            Ok(Some(Signed {
-                program: array(&r[..32])?,
-                epoch: u32::from_be_bytes(array(&r[32..36])?),
-                size: u64::from_be_bytes(array(&r[36..44])?),
-                root: array(&r[44..76])?,
-                nonce: u64::from_be_bytes(array(&r[76..84])?),
-            }))
-        }
-        _ => Err(PortError::Integrity),
+    let count = usize::try_from(u32::from_be_bytes(array(&body[36..40])?))
+        .map_err(|_| PortError::Integrity)?;
+    if count.checked_mul(RECORD) != Some(body.len() - HEADER) {
+        return Err(PortError::Integrity);
     }
+    let mut out = BTreeMap::new();
+    for r in body[HEADER..].chunks_exact(RECORD) {
+        let signed = Signed {
+            program: array(&r[..32])?,
+            epoch: u32::from_be_bytes(array(&r[32..36])?),
+            size: u64::from_be_bytes(array(&r[36..44])?),
+            root: array(&r[44..76])?,
+            nonce: u64::from_be_bytes(array(&r[76..84])?),
+        };
+        if out.insert(signed.program, signed).is_some() {
+            return Err(PortError::Integrity);
+        }
+    }
+    Ok(out)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -223,7 +230,7 @@ impl AnchorSigner {
     ) -> Result<AnchorSigner, PortError> {
         let last = match std::fs::read(state_path) {
             Ok(bytes) => decode(&bytes, chain_id, &contract)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(_) => return Err(PortError::Integrity),
         };
         Ok(AnchorSigner {
@@ -241,7 +248,7 @@ impl AnchorSigner {
         self.key.address()
     }
 
-    fn persist(&self, last: &Option<Signed>) -> Result<(), PortError> {
+    fn persist(&self, last: &BTreeMap<[u8; 32], Signed>) -> Result<(), PortError> {
         use std::io::Write;
         let bytes = encode(self.chain_id, &self.contract, last);
         let temp = self.path.with_extension("tmp");
@@ -315,7 +322,7 @@ impl AnchorSigner {
         if own.as_bytes() != root {
             return Err(PortError::Integrity);
         }
-        let Some(previous) = *guard else {
+        let Some(previous) = guard.get(program.as_bytes()).copied() else {
             if nonce != 1 {
                 return Err(PortError::Integrity);
             }
@@ -324,8 +331,7 @@ impl AnchorSigner {
         if previous == request {
             return self.signature(&request);
         }
-        if previous.program != request.program
-            || previous.epoch != epoch
+        if previous.epoch != epoch
             || nonce != previous.nonce.checked_add(1).ok_or(PortError::Integrity)?
             || size <= previous.size
         {
@@ -350,11 +356,12 @@ impl AnchorSigner {
     /// Persists `request` as the last signed anchor, then answers with its signature.
     fn record(
         &self,
-        guard: &mut MutexGuard<'_, Option<Signed>>,
+        guard: &mut MutexGuard<'_, BTreeMap<[u8; 32], Signed>>,
         request: Signed,
     ) -> Result<AnchorSignature, PortError> {
         let answer = self.signature(&request)?;
-        let state = Some(request);
+        let mut state = guard.clone();
+        state.insert(request.program, request);
         self.persist(&state)?;
         **guard = state;
         Ok(answer)

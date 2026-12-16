@@ -37,6 +37,22 @@ operators:
     - { index: 2, share: 0000000000000000000000000000000000000000000000000000000000000002 }
     - { index: 3, share: 0000000000000000000000000000000000000000000000000000000000000003 }
 
+# Optional: anchor the log roots on chain (FR-REG-09). Without this section the node says at startup that no
+# anchor publisher is configured and anchors nothing. Every key is required (except receipt_timeout_secs). The
+# three operator anchor keys are secp256k1 keys, distinct from each other, from the sender key and from the key
+# shares; the placeholders below are not keys. Never use a key that holds value in a file you commit.
+# anchor:
+#   rpc_url: http://127.0.0.1:8545
+#   chain_id: 31337
+#   contract: 0x0000000000000000000000000000000000000000
+#   sender_key: 0x0000000000000000000000000000000000000000000000000000000000000000   # pays gas only
+#   state_dir: anchor-state            # each operator's record of what it signed
+#   receipt_timeout_secs: 120
+#   operators:
+#     - { index: 1, key: 0x0000000000000000000000000000000000000000000000000000000000000000 }
+#     - { index: 2, key: 0x0000000000000000000000000000000000000000000000000000000000000000 }
+#     - { index: 3, key: 0x0000000000000000000000000000000000000000000000000000000000000000 }
+
 # Optional JSON file mapping a participant id to the ed25519 seed of the factor node this process signs for.
 # signers_file: signers.json
 

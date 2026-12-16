@@ -5,6 +5,9 @@
 //! surviving evaluations (at least [`THRESHOLD`]) are combined and finalized by `factorcheck-voprf-threshold`.
 #![forbid(unsafe_code)]
 
+mod cosigner;
+
+pub use cosigner::HttpCoSigner;
 pub use factorcheck_voprf_threshold::*;
 
 use factorcheck_domain::shared::{InvoiceKey, KeyEpoch, Tag};

@@ -77,6 +77,7 @@ pub struct Operator<K, C, A, R> {
     rng: Mutex<R>,
     state: Mutex<State>,
     anchor: Option<AnchorSigner>,
+    anchor_any_program: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -128,12 +129,22 @@ where
             rng: Mutex::new(rng),
             state: Mutex::new(State::default()),
             anchor: None,
+            anchor_any_program: false,
         }
     }
 
     /// Adds the anchor signer that answers `POST /v1/operator/anchor-sign` (FR-REG-09).
     pub fn with_anchor_signer(mut self, signer: AnchorSigner) -> Self {
         self.anchor = Some(signer);
+        self
+    }
+
+    /// Like [`Operator::with_anchor_signer`] for an operator embedded in a node whose log holds several
+    /// programs: the log and the signer's per-program state are the authority, not `OperatorConfig::program`
+    /// (D-s5-l5b-6).
+    pub fn with_anchor_signer_for_all_programs(mut self, signer: AnchorSigner) -> Self {
+        self.anchor = Some(signer);
+        self.anchor_any_program = true;
         self
     }
 
@@ -148,7 +159,9 @@ where
         nonce: u64,
     ) -> Result<factorcheck_ports::AnchorSignature, PortError> {
         let signer = self.anchor.as_ref().ok_or(PortError::Unavailable)?;
-        if *program != self.config.program || epoch != self.epoch.get() {
+        if (!self.anchor_any_program && *program != self.config.program)
+            || epoch != self.epoch.get()
+        {
             return Err(PortError::Integrity);
         }
         signer.sign(program, epoch, size, root, nonce)

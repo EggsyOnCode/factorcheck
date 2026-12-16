@@ -38,3 +38,21 @@ the three operator addresses reverts. `SignedAnchor.signatures` carries the same
 
 Anvil chain id 31337 (automated). Base Sepolia chain id 84532, address pending a user-run broadcast. Deploy
 scripts pin the chain id; addresses go in `contracts/deployments/*.json` (lane L5a).
+
+## Operator co-sign endpoint (FR-REG-09, lane L5b)
+
+`POST /v1/operator/anchor-sign`, `Content-Type: application/json`, no participant signature (D-s5-l5b-4).
+
+```text
+request  {"program_id": hex32, "epoch": u32, "size": u64, "root": hex32, "nonce": u64}
+200      {"signer": hex20, "signature": hex65}      r || s || v, v 27 or 28, low-s, over the digest above
+409      {"error": {"code": "port.integrity", ...}}  every refusal
+400      {"error": {"code": "port.invalid_argument", ...}}  malformed body
+503      {"error": {"code": "port.unavailable", ...}}  no anchor signer configured, or the log cannot answer
+```
+
+The operator signs only if (1) epoch (and, for a standalone operator, program) are its own; (2) `root` equals the
+root its own copy of the log has at `size`; (3) `size` exceeds the last size it signed for the program and `nonce`
+is the last nonce plus one (first anchor: 1); (4) the RFC 9162 consistency proof, taken from its own log, verifies
+between its own stored last signed root and `root`. An identical repeat of its last signed request is answered
+again with the same signature. The client is `HttpCoSigner` in `crates/adapters/voprf-client`.

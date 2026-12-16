@@ -1237,3 +1237,11 @@ Consequences: S01, FR-SCN-01, `crates/harness`.
 ### D-s4-l4e-9: speed of the 10 000-guess replay  (PROVISIONAL, orchestrator ruling; refines D-s4-l4e-4)
 Decision: the guess count stays 10 000, the output stays deterministic and the scenario is not skipped. Dependencies (crypto above all) are built optimized in the dev and test profiles through `[profile.dev.package."*"] opt-level` in the root `Cargo.toml`; workspace crates keep debug assertions and overflow checks. The probe may reuse HTTP connections. The gate is that one replay stays under 3 minutes (test `s11_enumeration_attempt_replays_within_the_ci_budget`); the implementer reports build time and S11 time before and after.
 Consequences: S11, NFR-15, make ci duration.
+
+### D-s4-l4e-10: run limit memory, and what the node verifies after a paid ingest  (PROVISIONAL)
+Decision: (a) the operator's per-run counters (`runs`, `run_limits`, 20 bytes per run) are never reset: resetting them would let a later intent raise the total of a finished run. Replay-cache entries (`seen`, one per distinct element) expire with their intent. (b) The harness calls `EvidenceService::verify` after ingesting a paid zkTLS presentation (a proven record); unproven records (cXML message, UBL, bank, factor book, supplier system) are not verified at ingest, because verification of a source with no verifier route is refused by design.
+Consequences: FR-REG-05, FR-REG-06, S01.
+
+### D-s4-l4e-11: speed measurement  (PROVISIONAL)
+Result: `[profile.dev.package."*"] opt-level = 2` takes one S11 replay from about 1100 s (D-s4-l4e-4, plain debug build) to about 30 s; the full harness suite takes 35 to 46 s. A full `cargo build --workspace --all-targets` with the profile, from a cold lane build dir, took 1 min 38 s (the before build time was not measured). Workspace crates keep debug assertions and overflow checks. The probe was not changed.
+Consequences: S11, NFR-15.

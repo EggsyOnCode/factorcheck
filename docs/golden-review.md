@@ -16,7 +16,7 @@ No other golden value is bent to the output. Reversed since the first version of
 - S13 `false_positives` is 0 (a stale-evidence refusal is a program term, not an accusation of a clean invoice, D-s4-l4e-7). It briefly held 1 under the old metric.
 - S01 golden (three registration leaves then three release leaves, tree size 6 after the tick, no alerts) is derived from the SRS ("no alerts; every purchase settles") and was not changed.
 
-## Defects the scenarios exposed (red until the implementer's fixes land)
+## Defects the scenarios exposed (fixed in this lane)
 
 - S01 over three invoices: `Operator::evaluate_for_run` kept its replay cache per (run, nonce), so one run intent evaluated one element and every run with two or more invoice keys failed with `reconciliation.invalid_input`. Fix per D-43 and D-s4-l4e-5: one run intent authorizes up to `declared_invoices` evaluations.
 - S01 settlement: the replay never called `EvidenceService::verify` after the paid ingest, so the tick could not settle (D-s4-l4e-8).
@@ -36,6 +36,6 @@ No other golden value is bent to the output. Reversed since the first version of
 8. Repayment from new money: the factor receives USD 720 on an unpaid invoice; EarlyRepaymentFlag is raised; F4 caught at reconciliation.
 9. Missing paid status (real cXML route): the cXML network never reports Paid; the run reports remittance Unknown (factor and supplier) and no break; no false positive.
 10. Equivocating operator: operator 2 answers with another key; the factor's DLEQ check fails, that evaluation is discarded, the tag equals the honest tag and registration succeeds.
-11. Enumeration attempt: factor B guesses 10 000 references; exactly 1 000 are evaluated, the rest refused; operators and log learn nothing; the log keeps factor A's single leaf. FactorCheck-only golden (D-21). One replay took about 18 minutes in a plain debug build; the gate is under 3 minutes (D-s4-l4e-9).
+11. Enumeration attempt: factor B guesses 10 000 references; exactly 1 000 are evaluated, the rest refused; operators and log learn nothing; the log keeps factor A's single leaf. FactorCheck-only golden (D-21). One replay took about 18 minutes in a plain debug build and takes about 30 seconds with optimized dependencies (D-s4-l4e-9, D-s4-l4e-11); the gate is under 3 minutes.
 12. TLS 1.3-only portal: the portal ingest fails with `source.unsupported_tls`; the same invoice through the real cXML route is proven, offered and registered.
 13. Stale evidence: evidence is 23 hours old at the offer (accepted) and 25 hours old at registration; the leaf is appended but activation is refused with `financing.stale_evidence`; the purchase stays Registered and can be withdrawn (D-03, D-25). The refusal is a program term, not an accusation of a clean invoice, so the golden shows `false_positives: 0` (D-s4-l4e-7).

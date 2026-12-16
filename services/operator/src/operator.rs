@@ -51,16 +51,17 @@ enum Principal {
 }
 
 struct Remembered {
-    blinded: [u8; 32],
     expiry: i64,
     result: Evaluation,
 }
 
 #[derive(Default)]
 struct State {
-    seen: BTreeMap<(Principal, [u8; 16]), Remembered>,
+    seen: BTreeMap<(Principal, [u8; 16], [u8; 32]), Remembered>,
     windows: BTreeMap<[u8; 16], VecDeque<i64>>,
     runs: BTreeMap<[u8; 16], u32>,
+    /// Smallest `declared_invoices` of any valid intent seen per run (D-s4-l4e-5).
+    run_limits: BTreeMap<[u8; 16], u32>,
     evaluations: BTreeMap<[u8; 16], u64>,
     limited: BTreeMap<[u8; 16], u64>,
 }
@@ -192,18 +193,23 @@ where
         expiry > now && expiry <= now.saturating_add(max)
     }
 
-    /// Replay rule: a repeat with the same blinded element returns the cached result; another element is rejected.
-    fn replay(
+    /// Replay rule for the Factor principal: one nonce, one element. A repeat with the same blinded element
+    /// returns the cached result; another element is rejected.
+    fn replay_factor(
         state: &mut State,
-        principal: Principal,
+        factor: [u8; 16],
         nonce: [u8; 16],
         blinded: &[u8; 32],
         now: i64,
     ) -> Result<Option<Evaluation>, PortError> {
         state.seen.retain(|_, r| r.expiry > now);
-        match state.seen.get(&(principal, nonce)) {
+        let principal = Principal::Factor(factor);
+        let mut found = state
+            .seen
+            .range((principal, nonce, [0u8; 32])..=(principal, nonce, [0xffu8; 32]));
+        match found.next() {
             None => Ok(None),
-            Some(r) if r.blinded == *blinded => Ok(Some(r.result)),
+            Some(((_, _, element), r)) if element == blinded => Ok(Some(r.result)),
             Some(_) => Err(PortError::IntentRejected),
         }
     }
@@ -273,9 +279,9 @@ where
         let factor = *intent.factor.as_bytes();
         let mut state = lock(&self.state);
         let principal = Principal::Factor(factor);
-        if let Some(cached) = Self::replay(
+        if let Some(cached) = Self::replay_factor(
             &mut state,
-            principal,
+            factor,
             *intent.nonce.as_bytes(),
             &blinded.0,
             now,
@@ -293,9 +299,8 @@ where
         state.windows.entry(factor).or_default().push_back(now);
         *state.evaluations.entry(factor).or_default() += 1;
         state.seen.insert(
-            (principal, *intent.nonce.as_bytes()),
+            (principal, *intent.nonce.as_bytes(), blinded.0),
             Remembered {
-                blinded: blinded.0,
                 expiry: intent.expiry.millis(),
                 result,
             },
@@ -336,24 +341,28 @@ where
         let run = *intent.run_id.as_bytes();
         let mut state = lock(&self.state);
         let principal = Principal::Run(run);
-        if let Some(cached) = Self::replay(
-            &mut state,
-            principal,
-            *intent.nonce.as_bytes(),
-            &blinded.0,
-            now,
-        )? {
-            return Ok(cached);
+        // The limit only ever falls: the smallest declaration of any valid intent for this run.
+        let limit = {
+            let entry = state
+                .run_limits
+                .entry(run)
+                .or_insert(intent.declared_invoices);
+            *entry = (*entry).min(intent.declared_invoices);
+            *entry
+        };
+        state.seen.retain(|_, r| r.expiry > now);
+        let key = (principal, *intent.nonce.as_bytes(), blinded.0);
+        if let Some(cached) = state.seen.get(&key) {
+            return Ok(cached.result);
         }
-        if state.runs.get(&run).copied().unwrap_or(0) >= intent.declared_invoices {
+        if state.runs.get(&run).copied().unwrap_or(0) >= limit {
             return Err(PortError::RateLimited);
         }
         let result = self.compute(blinded)?;
         *state.runs.entry(run).or_default() += 1;
         state.seen.insert(
-            (principal, *intent.nonce.as_bytes()),
+            key,
             Remembered {
-                blinded: blinded.0,
                 expiry: intent.expiry.millis(),
                 result,
             },

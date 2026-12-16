@@ -280,6 +280,7 @@ fn nfr_04_d50_deny_toml_ignores_the_d50_pair_with_reasons_and_only_d53_extras() 
     assert_eq!(
         ids,
         [
+            "RUSTSEC-2024-0436",
             "RUSTSEC-2025-0134",
             "RUSTSEC-2025-0141",
             "RUSTSEC-2026-0387",
@@ -288,7 +289,9 @@ fn nfr_04_d50_deny_toml_ignores_the_d50_pair_with_reasons_and_only_d53_extras() 
         "{entries:?}"
     );
     for (id, reason) in &entries {
-        let decision = if id.starts_with("RUSTSEC-2025-") {
+        let decision = if id == "RUSTSEC-2024-0436" {
+            "D-s5-l5a-8"
+        } else if id.starts_with("RUSTSEC-2025-") {
             "D-53"
         } else {
             "D-50"

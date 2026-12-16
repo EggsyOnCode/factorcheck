@@ -1,0 +1,34 @@
+schema_version: 1
+id: fp-grade-below-minimum
+title: "False positive metric, only grade C evidence of a genuine invoice"
+description: "A genuine invoice is offered backed only by the supplier's own records (grade C) in a grade A program: refused for its grade, which the program terms require, not an accusation of the invoice."
+customers:
+  - { handle: retailer-a, customer_id: E123456789, profile: "retailer-a@3" }
+program:
+  key_epoch: 1
+  terms:
+    eligible_statuses: [approved, scheduled]
+    min_grade: A
+    advance_rate_bp: 8000
+    concentration_limit_bp: 10000
+    remittance_window_business_days: 5
+    evidence_freshness_secs: 86400
+    roll_forward_tolerance_minor: "0"
+factors:
+  - { handle: factor-a, label: "Factor A" }
+  - { handle: factor-b, label: "Factor B" }
+invoices:
+  - handle: inv-1
+    customer: retailer-a
+    customer_ref: "INV-1101"
+    po_no: "PO-1101"
+    supplier_number: "SUP-1101"
+    original_minor: "125000"
+    approved_minor: "125000"
+    status: approved
+    route: portal
+    tls: "1.2"
+supplier_behavior: []
+timeline:
+  - { at: "2026-03-02T10:00:00Z", actor: supplier, action: ingest, id: ing-1, args: { invoice: inv-1, source: supplier }, expect: { ok: true } }
+  - { at: "2026-03-02T10:10:00Z", actor: factor-a, action: submit_offer, id: offer-1, args: { invoice: inv-1, factor: factor-a, face_minor: "125000", advance_minor: "100000" }, expect: { error: "financing.grade_below_minimum" } }

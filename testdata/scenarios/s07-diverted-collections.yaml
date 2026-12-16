@@ -1,0 +1,47 @@
+schema_version: 1
+id: s07-diverted-collections
+title: "Golden 7, diverted collections"
+description: "The customer pays the invoice and the supplier does not forward the money; the run after the five business day remittance window raises RemittanceBreakDetected (F4)."
+customers:
+  - { handle: retailer-a, customer_id: E123456789, profile: "retailer-a@3" }
+program:
+  key_epoch: 1
+  terms:
+    eligible_statuses: [approved, scheduled]
+    min_grade: A
+    advance_rate_bp: 8000
+    concentration_limit_bp: 10000
+    remittance_window_business_days: 5
+    evidence_freshness_secs: 86400
+    roll_forward_tolerance_minor: "0"
+factors:
+  - { handle: factor-a, label: "Factor A" }
+invoices:
+  - handle: inv-1
+    customer: retailer-a
+    customer_ref: "INV-1701"
+    po_no: "PO-1701"
+    supplier_number: "SUP-1701"
+    original_minor: "540000"
+    approved_minor: "540000"
+    status: approved
+    route: portal
+    tls: "1.2"
+supplier_behavior:
+  - { kind: divert_collections, invoice: inv-1 }
+timeline:
+  - { at: "2026-03-02T10:00:00Z", actor: supplier, action: ingest, id: ing-1, args: { invoice: inv-1, source: portal }, expect: { ok: true } }
+  - { at: "2026-03-02T10:05:00Z", actor: factor-a, action: submit_offer, id: offer-a, args: { invoice: inv-1, factor: factor-a, face_minor: "540000", advance_minor: "432000" }, expect: { ok: true } }
+  - { at: "2026-03-02T10:10:00Z", actor: factor-a, action: register, id: reg-a, args: { offer: offer-a }, expect: { ok: true } }
+  - { at: "2026-03-03T10:00:00Z", actor: retailer-a, action: customer_event, args: { invoice: inv-1, event: pay, amount_minor: "540000", date: "2026-03-03" } }
+  - { at: "2026-03-12T10:00:00Z", actor: supplier, action: ingest, id: ing-2, args: { invoice: inv-1, source: portal }, expect: { ok: true } }
+  - { at: "2026-03-12T10:05:00Z", actor: system, action: schedule_run, id: run-1, args: { period: { start: "2026-03-01", end: "2026-03-12" } }, expect: { ok: true } }
+expect:
+  alerts:
+    - { kind: over_advance_detected, recipient: factor-a }
+    - { kind: remittance_break_detected, recipient: factor-a }
+    - { kind: over_advance_detected, recipient: supplier }
+    - { kind: remittance_break_detected, recipient: supplier }
+  purchase_states: { offer-a: registered }
+  detection:
+    - { fraud: F4, point: at_reconciliation }

@@ -143,16 +143,17 @@ fn fr_reg_05_enclave_intent_expiry_rules_match_factor_intents() {
 }
 
 #[test]
-fn fr_reg_05_enclave_intent_replay_is_idempotent_and_nonce_reuse_with_another_element_is_rejected()
-{
+fn fr_reg_05_enclave_intent_replay_is_idempotent_and_a_second_element_is_a_new_counted_unit() {
+    // D-s4-l4e-5 (amends the rule "nonce reuse with another element is rejected", which held for one element per
+    // run intent only): one run intent authorizes one evaluation per distinct invoice key, up to the declared
+    // count. The factor principal keeps one nonce, one element (fr_reg_06_run_elements).
     let (op, _) = op();
     let token = enclave_intent(1, 3, T0 + 5 * MINUTE, 1);
     let first = op.evaluate_for_run(&token, &b(1)).expect("first");
     assert_eq!(op.evaluate_for_run(&token, &b(1)).expect("replay"), first);
-    assert_eq!(
-        op.evaluate_for_run(&token, &b(2)),
-        Err(PortError::IntentRejected)
-    );
+    op.evaluate_for_run(&token, &b(2))
+        .expect("a second element");
+    assert_eq!(op.run_usage(&run_id(1)), 2);
 }
 
 #[test]

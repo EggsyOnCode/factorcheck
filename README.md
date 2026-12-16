@@ -60,7 +60,7 @@ git clone https://github.com/EggsyOnCode/factorcheck
 cd factorcheck
 
 # one invoice offered to two factors: the second registration is rejected
-cargo run -p factorcheck -- scenario run crates/harness/tests/scenarios/st02-double-sale.yaml
+cargo run -p factorcheck -- scenario run testdata/scenarios/s04-double-sale.yaml
 ```
 
 The command starts a real node, mock services and operators on your machine, plays the scenario over HTTP and prints
@@ -71,7 +71,8 @@ a JSON report. This is part of it:
 "money_advanced_before_detection_minor": "0"
 ```
 
-Also try `st03-inflated-invoice.yaml` (F1) and `w02-f3-dilute.yaml` (F3) in the same folder. Run
+The 13 golden scenarios are in `testdata/scenarios`, with a plain summary of each in
+[docs/golden-review.md](docs/golden-review.md). Run
 `cargo run -p factorcheck -- --help` for all commands. `config/node.example.yaml` documents the settings of
 `factorcheck serve`.
 
@@ -93,10 +94,9 @@ cd contracts && forge test    # Solidity tests
 | Stage | Content | State |
 |---|---|---|
 | 0 to 3 | Interfaces, domain core, contract, evidence sources, zkTLS, operators, simulated enclave | Done |
-| 4 | Composed node, HTTP API and scenario harness | Working |
-| 4 | 13 end-to-end golden scenarios | In progress, on branch `stage4/l4e` |
+| 4 | Composed node, HTTP API, scenario harness, 13 end-to-end golden scenarios | Done |
 | 5 | On-chain anchoring with operator co-signing, on a local Anvil chain | Done |
-| 6 | Comparison with three baseline approaches, benchmarks | Not started |
+| 6 | Comparison with three baseline approaches, benchmarks | In progress |
 | 7 | Real AWS Nitro Enclave | Not started |
 
 ## Known limits

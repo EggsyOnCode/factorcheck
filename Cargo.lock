@@ -2228,6 +2228,7 @@ version = "0.0.0"
 dependencies = [
  "ed25519-dalek",
  "factorcheck-app",
+ "factorcheck-bench",
  "factorcheck-cli",
  "factorcheck-clock",
  "factorcheck-domain",
@@ -2295,8 +2296,32 @@ dependencies = [
 name = "factorcheck-bench"
 version = "0.0.0"
 dependencies = [
+ "curve25519-dalek 4.1.3",
+ "ed25519-dalek",
+ "factorcheck-app",
  "factorcheck-cli",
+ "factorcheck-domain",
+ "factorcheck-enclave",
+ "factorcheck-enclave-host",
+ "factorcheck-http",
+ "factorcheck-mock-portal",
+ "factorcheck-node",
+ "factorcheck-normalization-yaml",
+ "factorcheck-notary",
+ "factorcheck-operator",
+ "factorcheck-ports",
+ "factorcheck-simenclave",
+ "factorcheck-src-portal",
+ "factorcheck-taglog",
+ "factorcheck-voprf-client",
+ "factorcheck-voprf-threshold",
+ "factorcheck-zktls",
  "proptest",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "sha2",
+ "voprf",
 ]
 
 [[package]]

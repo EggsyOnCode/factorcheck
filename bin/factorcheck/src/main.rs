@@ -4,7 +4,7 @@
 //! use the node named by `FACTORCHECK_NODE` (with the keyring file named by `FACTORCHECK_KEYRING`) through
 //! `RemoteServices`; without `FACTORCHECK_NODE` the use-case commands answer `port.unavailable`, while the
 //! commands that need no state (`log audit --leaves`, `enclave verify`, help) work in full. `scenario run` replays on the harness (`factorcheck_harness`) and `prove` runs the supplier-side
-//! prover; `bench` uses the not-wired delegate until its lane lands.
+//! prover; `bench` runs the NFR-11 suites of `factorcheck-bench`.
 
 use factorcheck_app::{
     AlertView, AuditReport, ClosePurchase, ConsentToDisclose, CreateProgram, EvidenceService,
@@ -13,7 +13,7 @@ use factorcheck_app::{
     RegistryService, RunView, ScheduleRun, SubmitOffer, SubmitSealedInput,
 };
 use factorcheck_app::{LogRecord, LogSink};
-use factorcheck_cli::{run, NotWired, Services};
+use factorcheck_cli::{run, BenchRequest, BenchRunner, CliError, Services};
 
 mod delegates;
 use factorcheck_clock::SystemClock;
@@ -286,6 +286,10 @@ fn main() -> ExitCode {
         Some((r, _)) => (r, r, r, r, r),
         None => (&detached, &detached, &detached, &detached, &detached),
     };
+    let bench: Box<dyn BenchRunner> = match factorcheck_bench::SuiteRunner::from_env() {
+        Ok(runner) => Box::new(runner),
+        Err(error) => Box::new(BadScale(error.to_string())),
+    };
     let services = Services {
         program,
         evidence,
@@ -294,7 +298,7 @@ fn main() -> ExitCode {
         reconciliation,
         scenario: &delegates::HarnessRunner,
         prover: &delegates::PortalProver,
-        bench: &NotWired,
+        bench: &*bench,
         clock: &clock,
     };
     let outcome = run(&args, &services);
@@ -312,4 +316,16 @@ fn main() -> ExitCode {
     let _ = std::io::stdout().write_all(outcome.stdout.as_bytes());
     let _ = std::io::stderr().write_all(stderr.as_bytes());
     ExitCode::from(code)
+}
+
+/// `bench` when `FACTORCHECK_BENCH_SCALE` names no scale: every request is refused with that reason.
+struct BadScale(String);
+
+impl BenchRunner for BadScale {
+    fn run(&self, _request: &BenchRequest) -> Result<String, CliError> {
+        Err(CliError {
+            code: "bench.invalid_scale".to_string(),
+            message: self.0.clone(),
+        })
+    }
 }

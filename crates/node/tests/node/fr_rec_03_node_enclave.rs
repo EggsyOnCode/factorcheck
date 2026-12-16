@@ -102,6 +102,19 @@ pub fn run_claim(
     receipt: Option<(Date, i128)>,
     before_tick: impl Fn(&Fixture),
 ) -> (String, Vec<String>) {
+    run_claim_with(fx, items, claim, receipt, 0, before_tick)
+}
+
+/// `run_claim` with `extra` more invoice entries of the same customer (distinct invoice keys, no evidence), so
+/// that the run asks the operators for `1 + extra` tags (D-43, D-s4-l4e-5).
+pub fn run_claim_with(
+    fx: &Fixture,
+    items: Vec<EvidenceItem>,
+    claim: &Claim,
+    receipt: Option<(Date, i128)>,
+    extra: u8,
+    before_tick: impl Fn(&Fixture),
+) -> (String, Vec<String>) {
     let program = ProgramId::from_hex(&fx.program).expect("program");
     let period = RunPeriod {
         start: Date::from_ymd(2025, 10, 1).expect("date"),
@@ -144,7 +157,7 @@ pub fn run_claim(
             customer: evidence_customer(),
             opening_receivable: usd(0),
             closing_receivable: usd(APPROVED_MINOR),
-            invoices: vec![InvoiceEntry {
+            invoices: std::iter::once(InvoiceEntry {
                 invoice_key: invoice_key(),
                 status: claim.status,
                 approved: Some(usd(claim.approved)),
@@ -152,7 +165,17 @@ pub fn run_claim(
                 paid_date: claim.paid_date,
                 credited: usd(0),
                 evidence: items,
-            }],
+            })
+            .chain((1..=extra).map(|n| InvoiceEntry {
+                invoice_key: factorcheck_domain::shared::InvoiceKey::from_bytes([0xA0 + n; 32]),
+                status: InvoiceStatus::Approved,
+                approved: Some(usd(1_000)),
+                paid: usd(0),
+                paid_date: None,
+                credited: usd(0),
+                evidence: Vec::new(),
+            }))
+            .collect(),
         }],
     };
     let factor = |who: &Actor, purchases: Vec<PurchaseEntry>| FactorInput {

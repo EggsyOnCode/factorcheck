@@ -146,13 +146,21 @@ fn fr_zk_02_cxml_nothing_of_the_request_is_revealed_and_the_body_alone_is_reveal
         "no request byte is disclosed: {:?}",
         r.sent
     );
-    let start = body_start(&r.received_text);
+    // Undisclosed bytes come back as zeros, so the head cannot be searched: the body starts where
+    // the single revealed range starts, and everything before it must be hidden (zeros).
+    let body = served("INV-1001.xml");
+    let start = r.received_len - body.len();
+    assert!(start > 0, "the response head precedes the body");
+    assert!(
+        r.received_text[..start].iter().all(|b| *b == 0),
+        "the response head stays hidden"
+    );
     assert_eq!(
         r.received,
         vec![start..r.received_len],
         "one range: the response body to the end of the transcript"
     );
-    assert_eq!(&r.received_text[start..], served("INV-1001.xml").as_slice());
+    assert_eq!(&r.received_text[start..], body.as_slice());
 }
 
 #[test]

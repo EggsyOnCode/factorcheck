@@ -386,6 +386,8 @@ pub(crate) struct InvoiceDef {
     pub tls13: bool,
     /// False for an invoice only the supplier talks about (fabricate, F1): the customer has no record of it.
     pub in_truth: bool,
+    /// Transport on the customer side: a `cxml` invoice is proved over the cXML network (D-s4-l4cxml-10).
+    pub route: Route,
 }
 
 #[derive(Debug, Clone)]
@@ -791,6 +793,7 @@ fn build_invoice(raw: &RawInvoice, handles: &Handles) -> Result<InvoiceDef, Scen
         paid_status_reported: raw.paid_status_reported.unwrap_or(route != Route::Cxml),
         tls13: raw.tls.as_deref() == Some("1.3"),
         in_truth: true,
+        route,
     })
 }
 
@@ -850,6 +853,7 @@ fn build_behavior(
                 paid_status_reported: true,
                 tls13: false,
                 in_truth: false,
+                route: Route::Portal,
             });
             Ok(Behavior::Fabricate {
                 handle: handle.clone(),

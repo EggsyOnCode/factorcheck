@@ -22,14 +22,13 @@ use factorcheck_ports::{
     VerifiedAttestation, VerifiedFacts, VerifyError,
 };
 use factorcheck_voprf_threshold::ShareEvaluation;
-use factorcheck_zktls::PresentationVerifier;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 /// What one configured source needs to be verified: its zkTLS verifier and the expectations the application
 /// does not know (host and disclosed field names come from the adapter YAML).
 pub(crate) struct Route {
-    pub verifier: PresentationVerifier,
+    pub verifier: Box<dyn EvidenceVerifier + Send + Sync>,
     pub host: String,
     pub fields: Vec<String>,
     /// The source type of this source, from configuration (D-s4-l4enclavefacts-3): a claim of another type

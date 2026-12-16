@@ -68,9 +68,10 @@ impl crate::Prover {
                     field: "credential".to_string(),
                 });
             }
+            let ranges = std::iter::once(body_at..received.len()).collect();
             Ok(Disclosure {
                 spans: Vec::new(),
-                ranges: vec![body_at..received.len()],
+                ranges,
             })
         })
     }
@@ -147,8 +148,9 @@ fn well_formed_cxml(body: &[u8]) -> bool {
                     return false;
                 }
             }
-            Ok(Event::DocType(doctype)) => {
-                if roots > 0 || depth > 0 || doctype.as_ref().contains('[') {
+            Ok(Event::DocType(_)) => {
+                // An internal subset is refused by the cXML parser (`Malformed`), not by the layout check.
+                if roots > 0 || depth > 0 {
                     return false;
                 }
             }

@@ -14,8 +14,8 @@ use crate::fixtures::{
 use crate::proxy::Proxy;
 use crate::report::{Detection, Exposure, FraudCounts, Report, StrategyReport, TimelineRow};
 use crate::scenario::{
-    Action, Behavior, CustomerEvent, Entry, EntryExpect, InvoiceDef, Scenario, ScenarioError,
-    ScenarioErrorKind, Source,
+    Action, Behavior, CustomerEvent, Entry, EntryExpect, InvoiceDef, Route, Scenario,
+    ScenarioError, ScenarioErrorKind, Source,
 };
 use crate::support::{derive, sha256, HarnessClock, NullLogs, SeededRng};
 use crate::world::{key_shares, node_yaml, profile_yaml, NodeSettings, Scratch, Truth};
@@ -42,6 +42,7 @@ use factorcheck_ports::{
     FactorBookRow, FlowDirection, InvoiceFact, OprfOperator, PortError, ProofBlob, Signer,
     SourceError, SourceRecord, StatusFact,
 };
+use factorcheck_src_cxml::{CxmlNetworkConfig, CxmlPresentationVerifier};
 use factorcheck_src_portal::PortalConfig;
 use factorcheck_voprf_client::{derive_tag, Intent, OperatorEndpoint, TagError};
 use factorcheck_zktls::PresentationVerifier;
@@ -710,7 +711,8 @@ impl Harness {
     // ---- ingest ---------------------------------------------------------------------------------------
 
     fn ingest(&mut self, key: String, invoice: &str, source: Source) -> Outcome {
-        let records = if source == Source::Portal {
+        let proven = crate::world::proven_source(&self.scenario, invoice, source);
+        let records = if proven {
             self.portal_records(invoice)?
         } else {
             self.source_records(invoice, source)?
@@ -733,7 +735,7 @@ impl Harness {
         if customer_side || slot.is_empty() {
             *slot = distinct;
         }
-        if source == Source::Portal {
+        if proven {
             self.keep_proofs(invoice, &records);
         }
         Ok(())
@@ -750,11 +752,16 @@ impl Harness {
             let inv = self.invoices.get(invoice).ok_or(AppError::NotFound)?;
             (inv.def.clone(), inv.truth.clone())
         };
-        let page = truth.page(&def, now.millis() / 1000, today)?;
+        let network = def.route == Route::Cxml;
+        let page = if network {
+            truth.network_page(&def, now.millis() / 1000)?
+        } else {
+            truth.page(&def, now.millis() / 1000, today)?
+        };
         if truth.credited() {
             self.credit_notes.insert(invoice.to_string());
         }
-        let records = if !def.in_truth || truth.tls13 {
+        let records = if !network && (!def.in_truth || truth.tls13) {
             let shown = if def.in_truth {
                 vec![page.invoice()]
             } else {
@@ -816,6 +823,9 @@ impl Harness {
         let Some(first) = records.first() else {
             return Ok(());
         };
+        if page.network {
+            return self.verify_network_client_side(page, first);
+        }
         let text = if page.adapter() == PAID_ADAPTER {
             ADAPTER_PAID
         } else {
@@ -845,6 +855,44 @@ impl Harness {
                     expected_host: Some(config.host.clone()),
                     expected_fields: config.fields.keys().cloned().collect(),
                     notary_key: Some(notary_key),
+                    signer_key: None,
+                    now: self.clock.instant(),
+                    freshness,
+                },
+            )
+            .map_err(|_| Failure::Code(SourceError::Malformed.code()))?;
+        self.verified += 1;
+        Ok(())
+    }
+
+    /// The supplier's own check of a cXML presentation, with the real `CxmlPresentationVerifier` against the
+    /// injected clock (D-s4-l4cxml-10).
+    fn verify_network_client_side(
+        &mut self,
+        _page: &Page,
+        first: &SourceRecord,
+    ) -> Result<(), Failure> {
+        let config = CxmlNetworkConfig::parse(fixtures::ADAPTER_NETWORK)?;
+        let customer = config.resolve_customer(&self.scratch.normalization())?;
+        let freshness = FreshnessLimit::from_secs(
+            self.scenario
+                .terms
+                .evidence_freshness_secs
+                .unwrap_or(24 * 3600),
+        )
+        .map_err(|_| Failure::Code(SourceError::ConfigInvalid.code()))?;
+        CxmlPresentationVerifier::new(customer, &self.roots_pem)
+            .verify(
+                &ProofBlob {
+                    method: EvidenceMethod::ZkTlsPresentation,
+                    bytes: first.raw.as_slice().to_vec(),
+                },
+                &Expectation {
+                    source_id: config.adapter.clone(),
+                    source_type: SourceType::CustomerNetwork,
+                    expected_host: Some(config.host.clone()),
+                    expected_fields: Vec::new(),
+                    notary_key: Some(fixtures::notary_key(&self.fixtures_dir)?),
                     signer_key: None,
                     now: self.clock.instant(),
                     freshness,

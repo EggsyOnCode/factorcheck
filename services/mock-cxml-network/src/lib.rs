@@ -88,7 +88,7 @@ fn route(documents: &[Document], token: Option<&str>, req: &Request) -> Response
             .is_some_and(|n| !n.is_empty() && !n.contains('/') && !n.contains(".."));
     let known = path == "/health" || path == "/documents" || doc.is_some();
     // With a session token, an unknown document answers 404 only to an authorized caller.
-    if !known && !(token.is_some() && under_documents) {
+    if !(known || token.is_some() && under_documents) {
         return Response::not_found();
     }
     if req.method != "GET" {

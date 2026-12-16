@@ -19,10 +19,12 @@ factorcheck-enclave = { path = "../enclave" }
 factorcheck-voprf-client = { path = "../adapters/voprf-client" }
 factorcheck-zktls = { path = "../adapters/zktls" }
 factorcheck-src-portal = { path = "../adapters/src-portal" }
+factorcheck-src-cxml = { path = "../adapters/src-cxml" }
 factorcheck-normalization-yaml = { path = "../adapters/normalization-yaml" }
 factorcheck-clock = { path = "../adapters/clock" }
 factorcheck-notary = { path = "../../services/notary" }
 factorcheck-mock-portal = { path = "../../services/mock-portal" }
+factorcheck-mock-cxml-network = { path = "../../services/mock-cxml-network" }
 curve25519-dalek = { version = "4", default-features = false, features = ["alloc"] }
 rand_core = "0.6"
 serde_json = "1"

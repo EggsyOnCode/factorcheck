@@ -3,9 +3,10 @@
 //! that decides what the mock portal shows (FR-SCN-01, D-s4-l4wire-1, D-s4-l4wire-5).
 
 use crate::fixtures::{
-    Page, ADAPTER_OPEN, ADAPTER_PAID, CREDENTIALS_ENV, OPEN_ADAPTER, PAID_ADAPTER, PROFILE,
+    Page, ADAPTER_NETWORK, ADAPTER_OPEN, ADAPTER_PAID, CREDENTIALS_ENV, NETWORK_ADAPTER,
+    OPEN_ADAPTER, PAID_ADAPTER, PROFILE,
 };
-use crate::scenario::{Action, CustomerEvent, InvoiceDef, Scenario};
+use crate::scenario::{Action, CustomerEvent, InvoiceDef, Route, Scenario, Source};
 use crate::support::SeededRng;
 use curve25519_dalek::scalar::Scalar;
 use factorcheck_domain::shared::{Date, Instant, InvoiceStatus};
@@ -28,6 +29,11 @@ impl Scratch {
         ));
         std::fs::create_dir_all(root.join("adapters"))?;
         std::fs::create_dir_all(root.join("normalization"))?;
+        std::fs::create_dir_all(root.join("adapters/cxml"))?;
+        std::fs::write(
+            root.join("adapters/cxml/cxml-network.yaml"),
+            ADAPTER_NETWORK,
+        )?;
         std::fs::write(root.join("adapters/portal-a.yaml"), ADAPTER_OPEN)?;
         std::fs::write(root.join("adapters/portal-a-paid.yaml"), ADAPTER_PAID)?;
         std::fs::write(root.join("normalization/retailer-a@3.yaml"), PROFILE)?;
@@ -127,7 +133,7 @@ pub(crate) fn node_yaml(s: &NodeSettings<'_>) -> String {
         s.notary_addr
     ));
     y.push_str("sources:\n");
-    for adapter in [OPEN_ADAPTER, PAID_ADAPTER] {
+    for adapter in [OPEN_ADAPTER, PAID_ADAPTER, NETWORK_ADAPTER] {
         y.push_str(&format!(
             "  - adapter: {adapter}\n    server_addr: {}\n    currency: USD\n    credentials_env: {CREDENTIALS_ENV}\n",
             s.portal_addr
@@ -239,6 +245,32 @@ impl Truth {
             amount_minor,
             paid_date: paid_page.then(|| self.paid_date.unwrap_or(today).to_iso()),
             at_secs,
+            network: false,
+        })
+    }
+
+    /// What the cXML network shows at `at_secs` (D-s4-l4cxml-10): the approved gross amount and the customer's
+    /// approval or rejection. The network never reports Paid (D-47), so a paid or partially paid invoice still
+    /// shows `approved`, and no payment fields exist.
+    pub(crate) fn network_page(&self, def: &InvoiceDef, at_secs: i64) -> Result<Page, SourceError> {
+        let status = match self.status {
+            InvoiceStatus::Approved
+            | InvoiceStatus::Scheduled
+            | InvoiceStatus::Paid
+            | InvoiceStatus::PartiallyPaid => "approved",
+            InvoiceStatus::Rejected => "rejected",
+            InvoiceStatus::Received => "pending",
+            _ => return Err(SourceError::UnmappedStatus),
+        };
+        let credit = self.credit.map_or(0, |(amount, _)| amount);
+        Ok(Page {
+            reference: def.customer_ref.clone(),
+            po: def.po_no.clone(),
+            status: status.to_string(),
+            amount_minor: (self.approved - credit).max(0),
+            paid_date: None,
+            at_secs,
+            network: true,
         })
     }
 }
@@ -246,6 +278,20 @@ impl Truth {
 /// Whether a proof made at `proved_secs` is older than `limit_secs` at `now_secs`.
 pub(crate) fn needs_refresh(proved_secs: i64, now_secs: i64, limit_secs: u64) -> bool {
     now_secs - proved_secs > i64::try_from(limit_secs).unwrap_or(i64::MAX)
+}
+
+/// Whether an `ingest` of `invoice` from `source` is proved with a presentation: a portal ingest, and a cXML
+/// ingest of an invoice whose route is the cXML network (D-s4-l4cxml-10). Any other cXML ingest stays
+/// unproven (`Unverified`, grade B).
+pub(crate) fn proven_source(scenario: &Scenario, invoice: &str, source: Source) -> bool {
+    match source {
+        Source::Portal => true,
+        Source::Cxml => scenario
+            .invoices
+            .iter()
+            .any(|d| d.handle == invoice && d.route == Route::Cxml && d.in_truth),
+        _ => false,
+    }
 }
 
 /// Every page the replay of `scenario` needs a recorded presentation for: one per portal `ingest` of an invoice
@@ -262,7 +308,11 @@ pub fn pages_of(scenario: &Scenario) -> Result<Vec<Page>, SourceError> {
     let prove = |truth: &Truth, def: &InvoiceDef, at_secs: i64, pages: &mut Vec<Page>| {
         let today = Instant::from_millis(at_secs * 1000).date().ok()?;
         // An unmapped status has no presentation: the replay reports `source.unmapped_status`.
-        let page = truth.page(def, at_secs, today).ok()?;
+        let page = if def.route == Route::Cxml {
+            truth.network_page(def, at_secs).ok()?
+        } else {
+            truth.page(def, at_secs, today).ok()?
+        };
         pages.push(page);
         Some(())
     };
@@ -284,13 +334,11 @@ pub fn pages_of(scenario: &Scenario) -> Result<Vec<Page>, SourceError> {
                     t.tls13 = *tls13;
                 }
             }
-            Action::Ingest {
-                invoice,
-                source: crate::scenario::Source::Portal,
-            } => {
+            Action::Ingest { invoice, source } if proven_source(scenario, invoice, *source) => {
                 let def = scenario.invoices.iter().find(|d| &d.handle == invoice);
                 if let (Some(def), Some(t)) = (def, truth.get(invoice.as_str())) {
-                    if def.in_truth && !t.tls13 && prove(t, def, at_secs, &mut pages).is_some() {
+                    let reachable = def.route == Route::Cxml || !t.tls13;
+                    if def.in_truth && reachable && prove(t, def, at_secs, &mut pages).is_some() {
                         last.insert(invoice.as_str(), at_secs);
                     }
                 }

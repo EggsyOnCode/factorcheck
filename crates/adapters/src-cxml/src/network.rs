@@ -1,18 +1,76 @@
 //! cXML network evidence over zkTLS (lane L4cxml; FR-SRC-06, FR-SRC-03, FR-SRC-04, FR-SRC-02, FR-ZK-01,
-//! FR-ZK-03; D-s4-l4cxml-1 to D-s4-l4cxml-8). Test-author scaffold: every body is `todo!()`.
+//! FR-ZK-03; D-s4-l4cxml-1 to D-s4-l4cxml-8).
 //!
 //! A supplier proves its authenticated TLS 1.2 session to the cXML network; the response body (a cXML payload) is
 //! disclosed whole. The verifier derives the facts from the PROVEN bytes with the same parser as `CxmlAdapter`.
 
+use crate::{CxmlAdapter, CxmlConfig};
 use factorcheck_domain::shared::{
-    CustomerId, CustomerInvoiceRef, Ed25519PublicKey, FreshnessLimit, SourceId,
+    CustomerId, CustomerInvoiceRef, Ed25519PublicKey, EvidenceMethod, FreshnessLimit, HexBytes,
+    InvoiceStatus, ProofRef, SourceId, SourceType,
 };
 use factorcheck_ports::clock::Clock;
 use factorcheck_ports::error::{SourceError, VerifyError};
-use factorcheck_ports::source::{FetchScope, SourceAdapter, SourceRecord};
+use factorcheck_ports::source::{
+    CanonicalFact, EvidenceDraft, FetchScope, SourceAdapter, SourceRecord,
+};
 use factorcheck_ports::verify::{EvidenceVerifier, Expectation, ProofBlob, VerifiedFacts};
+use factorcheck_zktls::{DocumentRequest, DocumentVerifier, Prover, ProverConfig};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 use std::path::Path;
+
+const TEMPLATE: &str = "{customer_invoice_ref}";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    adapter: String,
+    kind: String,
+    host: String,
+    tls: String,
+    request: RequestSection,
+    disclosure: String,
+    #[serde(default)]
+    paid_status_reported: bool,
+    normalization_profile: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequestSection {
+    method: String,
+    path: String,
+}
+
+fn bare_server_name(host: &str) -> bool {
+    !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+}
+
+/// `<slug>@<positive integer>` with slug `[a-z0-9-]+`.
+fn profile_reference(text: &str) -> bool {
+    let Some((slug, version)) = text.split_once('@') else {
+        return false;
+    };
+    !slug.is_empty()
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && version.parse::<u32>().is_ok_and(|v| v > 0)
+        && version.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn path_template_ok(path: &str) -> bool {
+    path.starts_with('/')
+        && !path
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+        && !path.replace(TEMPLATE, "").contains(['{', '}'])
+}
 
 /// One cXML network, parsed from a `kind: cxml_network` adapter file (docs/wire/adapter-yaml.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,26 +92,67 @@ pub struct CxmlNetworkConfig {
 impl CxmlNetworkConfig {
     /// Parses and validates one YAML document; every failure is `SourceError::ConfigInvalid`.
     pub fn parse(yaml: &str) -> Result<CxmlNetworkConfig, SourceError> {
-        let _ = yaml;
-        todo!("L4cxml: kind cxml_network loader")
+        let file: File = serde_saphyr::from_str(yaml).map_err(|_| SourceError::ConfigInvalid)?;
+        if file.kind != "cxml_network"
+            || file.tls != "1.2"
+            || file.disclosure != "body"
+            || file.request.method != "GET"
+            || file.paid_status_reported
+            || !path_template_ok(&file.request.path)
+            || !bare_server_name(&file.host)
+            || !profile_reference(&file.normalization_profile)
+        {
+            return Err(SourceError::ConfigInvalid);
+        }
+        Ok(CxmlNetworkConfig {
+            adapter: SourceId::new(&file.adapter).map_err(|_| SourceError::ConfigInvalid)?,
+            host: file.host,
+            method: file.request.method,
+            path: file.request.path,
+            paid_status_reported: false,
+            normalization_profile: file.normalization_profile,
+        })
     }
 
     /// Loads every `*.yaml` of `dir` in ascending file-name order; the first invalid file fails the load.
     pub fn load_dir(dir: &Path) -> Result<Vec<CxmlNetworkConfig>, SourceError> {
-        let _ = dir;
-        todo!("L4cxml: kind cxml_network loader")
+        let entries = std::fs::read_dir(dir).map_err(|_| SourceError::ConfigInvalid)?;
+        let mut paths = Vec::new();
+        for entry in entries {
+            let path = entry.map_err(|_| SourceError::ConfigInvalid)?.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("yaml") {
+                paths.push(path);
+            }
+        }
+        paths.sort();
+        paths
+            .iter()
+            .map(|path| {
+                let text = std::fs::read_to_string(path).map_err(|_| SourceError::ConfigInvalid)?;
+                CxmlNetworkConfig::parse(&text)
+            })
+            .collect()
     }
 
     /// Request path for one invoice, the reference percent-encoded like the portal adapter does.
     pub fn request_path(&self, reference: &CustomerInvoiceRef) -> String {
-        let _ = reference;
-        todo!("L4cxml: kind cxml_network loader")
+        let mut encoded = String::new();
+        for b in reference.as_str().bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+                encoded.push(char::from(b));
+            } else {
+                encoded.push_str(&format!("%{b:02X}"));
+            }
+        }
+        self.path.replace(TEMPLATE, &encoded)
     }
 
     /// The customer named by the referenced normalization profile in `profiles_dir`.
     pub fn resolve_customer(&self, profiles_dir: &Path) -> Result<CustomerId, SourceError> {
-        let _ = profiles_dir;
-        todo!("L4cxml: kind cxml_network loader")
+        let path = profiles_dir.join(format!("{}.yaml", self.normalization_profile));
+        factorcheck_normalization_yaml::load_profile(&path)
+            .map(|profile| *profile.customer())
+            .map_err(|_| SourceError::ConfigInvalid)
     }
 }
 
@@ -74,14 +173,79 @@ impl CxmlPresentationVerifier {
     }
 }
 
+/// D-s4-l4cxml-7 and D-s4-l4cxml-6: exactly one invoice first, at most one status for it; the customer's
+/// approved or paid status approves the gross amount.
+fn shape_facts(facts: &mut [CanonicalFact]) -> Result<(), VerifyError> {
+    let approved = match facts {
+        [CanonicalFact::Invoice(_)] => false,
+        [CanonicalFact::Invoice(inv), CanonicalFact::Status(st)]
+            if st.customer_invoice_ref == inv.customer_invoice_ref =>
+        {
+            matches!(st.status, InvoiceStatus::Approved | InvoiceStatus::Paid)
+        }
+        _ => return Err(VerifyError::FieldsMismatch),
+    };
+    if let (true, Some(CanonicalFact::Invoice(inv))) = (approved, facts.first_mut()) {
+        inv.approved_amount = inv.original_amount;
+    }
+    Ok(())
+}
+
 impl EvidenceVerifier for CxmlPresentationVerifier {
     fn verify(
         &self,
         proof: &ProofBlob,
         expect: &Expectation,
     ) -> Result<VerifiedFacts, VerifyError> {
-        let _ = (&self.customer, &self.roots_pem, proof, expect);
-        todo!("L4cxml: cXML presentation verifier")
+        if proof.method != EvidenceMethod::ZkTlsPresentation {
+            return Err(VerifyError::MalformedProof);
+        }
+        if !expect.expected_fields.is_empty() {
+            return Err(VerifyError::FieldsMismatch);
+        }
+        let notary_key = expect
+            .notary_key
+            .as_ref()
+            .ok_or(VerifyError::NotarySignatureInvalid)?;
+        let host = expect
+            .expected_host
+            .as_deref()
+            .ok_or(VerifyError::ServerNameMismatch)?;
+        // Notary signature, host, chain, freshness and the whole-body layout (D-s4-l4cxml-1).
+        let document = DocumentVerifier::new(&self.roots_pem).verify(
+            &proof.bytes,
+            notary_key,
+            host,
+            expect.now,
+            expect.freshness,
+        )?;
+        // The facts come from the PROVEN bytes, with the parser of the unproven route (FR-ZK-03).
+        let parsed = CxmlAdapter::new(
+            CxmlConfig {
+                source_id: expect.source_id.clone(),
+                customer: self.customer,
+                captured_at: document.session_time,
+            },
+            vec![document.body],
+        )
+        .fetch(&FetchScope {
+            source_id: expect.source_id.clone(),
+            customer: None,
+            references: Default::default(),
+            since: None,
+        })
+        .map_err(|e| match e {
+            SourceError::Malformed => VerifyError::MalformedProof,
+            _ => VerifyError::FieldsMismatch,
+        })?;
+        let mut facts: Vec<CanonicalFact> = parsed.into_iter().map(|r| r.fact).collect();
+        shape_facts(&mut facts)?;
+        Ok(VerifiedFacts {
+            facts,
+            captured_at: document.session_time,
+            method: EvidenceMethod::ZkTlsPresentation,
+            proof_ref: ProofRef::from_bytes(Sha256::digest(&proof.bytes).into()),
+        })
     }
 }
 
@@ -126,10 +290,67 @@ impl CxmlNetworkAdapter {
     }
 }
 
+impl CxmlNetworkAdapter {
+    fn fetch_one(&self, reference: &CustomerInvoiceRef) -> Result<Vec<SourceRecord>, SourceError> {
+        let bytes = Prover::new(ProverConfig {
+            notary_addr: self.runtime.notary_addr,
+            trusted_root_pem: self.runtime.trusted_root_pem.clone(),
+        })
+        .prove_document(&DocumentRequest {
+            server_name: self.config.host.clone(),
+            server_addr: self.runtime.server_addr,
+            method: self.config.method.clone(),
+            path: self.config.request_path(reference),
+            credentials: self.runtime.credentials.clone(),
+        })?;
+        let verified =
+            CxmlPresentationVerifier::new(self.runtime.customer, &self.runtime.trusted_root_pem)
+                .verify(
+                    &ProofBlob {
+                        method: EvidenceMethod::ZkTlsPresentation,
+                        bytes: bytes.clone(),
+                    },
+                    &Expectation {
+                        source_id: self.config.adapter.clone(),
+                        source_type: SourceType::CustomerNetwork,
+                        expected_host: Some(self.config.host.clone()),
+                        expected_fields: Vec::new(),
+                        notary_key: Some(self.runtime.notary_key),
+                        signer_key: None,
+                        now: self.clock.now(),
+                        freshness: self.runtime.freshness,
+                    },
+                )
+                // A presentation that fails verification is source data that cannot be trusted (D-s3-l3b-11).
+                .map_err(|_| SourceError::Malformed)?;
+        let evidence = EvidenceDraft {
+            source_id: self.config.adapter.clone(),
+            source_type: SourceType::CustomerNetwork,
+            method: verified.method,
+            captured_at: verified.captured_at,
+            proof_ref: verified.proof_ref,
+            paid_status_reported: self.config.paid_status_reported,
+        };
+        let raw = HexBytes::new(bytes);
+        Ok(verified
+            .facts
+            .into_iter()
+            .map(|fact| SourceRecord {
+                fact,
+                evidence: evidence.clone(),
+                raw: raw.clone(),
+            })
+            .collect())
+    }
+}
+
 impl SourceAdapter for CxmlNetworkAdapter {
     fn fetch(&self, scope: &FetchScope) -> Result<Vec<SourceRecord>, SourceError> {
-        let _ = (&self.config, &self.runtime, &self.clock, scope);
-        todo!("L4cxml: cXML network adapter")
+        let mut records = Vec::new();
+        for reference in &scope.references {
+            records.extend(self.fetch_one(reference)?);
+        }
+        Ok(records)
     }
 
     fn paid_status_reported(&self) -> bool {

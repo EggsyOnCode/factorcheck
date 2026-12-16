@@ -9,12 +9,15 @@ publish.workspace = true
 factorcheck-domain = { path = "../../domain" }
 factorcheck-ports = { path = "../../ports" }
 quick-xml = "0.42"
+factorcheck-zktls = { path = "../zktls" }
+factorcheck-normalization-yaml = { path = "../normalization-yaml" }
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = "3"
 sha2 = "0.10"
 
 [dev-dependencies]
 proptest = "1"
 # L4cxml tests: the real notary, the real zkTLS prover and the TLS mock cXML network.
-factorcheck-zktls = { path = "../zktls" }
 factorcheck-notary = { path = "../../../services/notary" }
 factorcheck-mock-portal = { path = "../../../services/mock-portal" }
 factorcheck-mock-cxml-network = { path = "../../../services/mock-cxml-network" }

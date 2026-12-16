@@ -28,6 +28,7 @@ factorcheck-simenclave = { path = "../adapters/simenclave" }
 factorcheck-enclave-host = { path = "../adapters/enclave-host" }
 factorcheck-zktls = { path = "../adapters/zktls" }
 factorcheck-src-portal = { path = "../adapters/src-portal" }
+factorcheck-src-cxml = { path = "../adapters/src-cxml" }
 factorcheck-normalization-yaml = { path = "../adapters/normalization-yaml" }
 factorcheck-operator = { path = "../../services/operator" }
 ed25519-dalek = "2"

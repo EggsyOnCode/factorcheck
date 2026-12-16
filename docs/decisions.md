@@ -1308,3 +1308,12 @@ Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
 ### D-s6-l6a-19: Strategy A data exposure  (PROVISIONAL)
 Decision: supplier and factors as for D (the schedule the supplier gives each factor); operator and log 0: spreadsheet funding has no operator and no log.
 Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-20: Strategy B attacker with no offers, several customers  (PROVISIONAL)
+Decision: the attacker learns one format pair (PO, reference) per customer from the first invoice it offered of that customer, and enumerates one s x s grid per such customer (`candidates_tried` is the sum, s x s for one customer). An attacker that offered nothing (w06) learns the formats from the supplier's schedule instead, the first invoice of each customer, so the measurement does not collapse to zero for lack of an example. A digit run is treated as zero-padded only when it starts with `0` and has two or more digits (`PO-10` renders as `PO-<n>` without padding, `INV-0001` as four digits). Favours: the attacker, hence conservative against B's privacy claims.
+Consequences: FR-BL-02.
+
+### D-s6-l6a-21: Baseline exposure and F2 bad money by key  (PROVISIONAL)
+Decision: supplier, factor and operator exposure count pursued offers (funding attempts), D-s6-l6a-1, and distinct invoice keys rather than handles, so two spellings of one invoice are one key. For F2 the "every funded offer after the first" rule groups funded offers by invoice key, not by handle, so a renumbered or differently written duplicate is bad money exactly as a same-handle duplicate is. Equal to D whenever a double sale uses one invoice handle.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+

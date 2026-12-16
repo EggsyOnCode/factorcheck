@@ -1232,3 +1232,79 @@ Consequences: NFR-07, FR-API-03. Supersedes the "record count only" hash of D-s4
 ### D-s4-l4tight-2: Operators decide by program membership  (PROVISIONAL)
 Decision: the node's key lookup finds a factor pseudonym key in every program the application has saved (SharedStore records each program saved through a committed transaction), not only in programs that hold an offer. The operator checks are unchanged: signature, expiry, nonce, per-factor quota of 1000 per 3600 s; a non-member, an unknown program, a forged signature, an expired intent and an over-quota factor are refused. An operator learns nothing extra (the answer is the same error or evaluation as before). The harness probe no longer submits an offer first (`make_program_known` removed). Amends D-s4-l4wire-7.
 Consequences: FR-REG-06, FR-REG-05. Touches crates/node/src/node.rs by one line (SharedStore::new) beyond the owned list, needed because the store gained a field.
+
+### D-s6-l6a-1: Baseline funding model, shared by A, B and C  (PROVISIONAL)
+Decision: A, B and C replay the same loaded scenario. An offer is pursued when its `submit_offer` entry has a later `register` entry or expects an error (the supplier tried to get it funded). Every pursued offer is a funding attempt at the instant of its `register` entry, else of its `submit_offer` entry. Attempts are processed in timeline order. A baseline has no customer-side evidence check, so a `submit_offer` D refuses for amount or fabrication is still a funding attempt. An offer that never reached `register` and expects no error is not pursued. Favours: neutral; it is what keeps A, B and C from looking safe merely because D's rejected offers never reached `register` in the scenario file.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-2: Strategy A audit sample size  (PROVISIONAL)
+Decision: The 5% sample is ceil(5 x n / 100) invoices of the n invoices with at least one funded offer, never fewer than 1 when n >= 1, 0 when nothing is funded. For n < 20 that is exactly one audited invoice (n = 1 audits it; n = 20 gives 1, n = 21 gives 2). Rounding down would give A no audit at all in every small scenario, a straw man. Favours: A. It is reported openly as `Extras.sample_size`, `funded_invoices` and the audited invoices.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-3: Strategy A deterministic selection  (PROVISIONAL)
+Decision: Invoices are ordered by SHA-256(`factorcheck/baseline-a/audit/v1` || 0x00 || handle) ascending, ties by handle; the first k are audited. The seed is a fixed constant, so the sample does not depend on input order or on a clock. Favours: neither.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-4: Strategy A audit timing and horizon  (PROVISIONAL)
+Decision: An invoice is audited 30 days after its first funding instant. The scenario horizon is the instant of the last timeline entry; an audit counts only when its instant is not after the horizon (equal counts). Every golden scenario is shorter than 30 days, so A catches nothing there by audit; that follows from the SRS lag and not from a modelling trick. Favours: D, by the SRS 30-day lag. A scenario that wants an audit to count adds a late `tick`.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-5: Strategy A: what an audit sees  (PROVISIONAL)
+Decision: An audit asks the customer about the sampled invoice at its audit instant. It sees F1 (inflated or fabricated: the customer record differs or is missing), F3 (a credit note issued before the audit), F4 divert (the customer paid before the audit while the factor was not remitted) and F4 repay-from-new-money (the factor recorded a receipt before the audit while the customer shows the invoice unpaid). It never sees F2: the customer does not learn that another factor holds the invoice, and the factors share nothing. Favours: D on F2; the other three are credited to A, which is more than a strict reading of the SRS demands.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-6: After-default detection (A, B, C)  (PROVISIONAL)
+Decision: A fraud no strategy mechanism caught is `after_default` when a funded offer on the invoice is closed with reason `defaulted` inside the horizon (the factor learns of the fraud when the purchase fails), at that instant; else `undetected`. `detected` counts every point except `undetected`, as for D. Favours: A, B, C slightly; D never needs it.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-7: Strategy B registry  (PROVISIONAL)
+Decision: The factors share one 32-byte salt derived from the scenario id. A funding attempt registers SHA-256(salt || invoice key) where the invoice key is derived exactly as for D (`derive_invoice_key` over the normalized PO and reference of the customer's profile), so a duplicate under different raw formatting collides. A digest already in the registry refuses the attempt: F2 caught `before_funding`, the offer is not funded. Amounts are never compared, there is no customer-side proof and no reconciliation: F1, F3, F4 are missed except after default (D-s6-l6a-6). Favours: B gets the same normalization as D.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-8: Strategy B attacker  (PROVISIONAL)
+Decision: The attack is run once per scenario by the actor of the first `probe` entry with its `guesses`; without a probe entry, by the first factor in the scenario with 10000 guesses (the example in the scenario schema). The attacker holds the salt and reads every digest in the registry. Favours: neutral.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-9: Strategy B attack candidates  (PROVISIONAL)
+Decision: The attacker learns the PO and reference formats of a customer from its own invoices of that customer: the text before the last digit run, the text after it and the zero-padded width of that run. It enumerates the grid of PO ordinals 1..=s by reference ordinals 1..=s, s = floor(sqrt(guesses)), hashes s x s candidates through the same normalization and key derivation with the salt, and looks each digest up in the registry. References that do not follow a format of the attacker's own invoices are not found. A real enumeration with a real success measurement. A wider search (a line search over reference only, a longer dictionary) is not modelled. Favours: B on non-sequential references, the attacker on sequential ones, which is the point of the measurement.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-10: Strategy B success rate  (PROVISIONAL)
+Decision: victims = number of distinct keys registered (accepted) by factors other than the attacker; recovered = victims whose digest a candidate matched; success_bp = 10000 x recovered / victims, integer division, 0 when there are no victims. `Enumeration` also reports `candidates_tried` (= s x s) and the recovered count per owning factor.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-11: Strategy B attribution  (PROVISIONAL)
+Decision: Registry entries are attributed to the registrant (needed to settle disputes), so an attacker that recovers a key also learns which factor holds it: identities exposed for the attacker = number of other factors whose keys it recovered. Disfavours B slightly; the alternative (anonymous registry) cannot resolve duplicates between factors.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-12: Strategy B data exposure  (PROVISIONAL)
+Decision: supplier and factors are counted as for D (own offers); for the attacker, invoice_keys also includes the recovered keys (a recovered hash is a key learned), amounts stay its own (a digest carries no amount), identities as in D-s6-l6a-11. `operator` and `log` are 0: the registry holds digests only.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-13: Strategy C registry  (PROVISIONAL)
+Decision: One operator receives, per funding attempt, the invoice key, face, advance and the factor identity in clear. A key it already holds is refused (F2 caught `before_funding`, offer not funded), with the same key derivation and normalization as D. The operator cannot see the customer side.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-14: Strategy C over-advance rule  (PROVISIONAL)
+Decision: An attempt whose advance exceeds its own reported face is refused as an over-advance in the reported totals. It is credited as F1 before funding when the invoice carries an F1 behaviour, and counts as a false positive on a clean invoice. No other totals check exists because the operator knows only what participants report.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-15: Strategy C detection coverage  (PROVISIONAL)
+Decision: C catches F2 duplicates and the self-evident over-advance of D-s6-l6a-14 and nothing else. F1 (an inflated or fabricated face that is internally consistent), F3 and F4 need the customer's record, payment or credit note, and C has "no customer-side proof" (FR-BL-03 gives it only what participants send). They surface only after default (D-s6-l6a-6). Favours: D, on the SRS definition of C.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-16: Strategy C records visible to a non-owner  (PROVISIONAL)
+Decision: Every record the operator receives is visible to it, refused attempts included (it receives them). The operator owns none, so `records_visible_to_non_owner` is its record count; `visible_by_party` lists `operator` and every factor, a factor seeing 0 records it does not own (a duplicate refusal tells it only that the key exists, not the record).
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-17: Strategy C data exposure  (PROVISIONAL)
+Decision: operator: invoice_keys = distinct keys received, amounts = records received (refused ones included), identities = distinct factors that sent a record; supplier and factors as for D (own offers); log 0.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-18: Metrics common to A, B, C  (PROVISIONAL)
+Decision: The metrics follow the definitions D uses: frauds injected per behaviour (enumerate is no fraud), detected = point other than `undetected`, money advanced against bad invoices = advances of funded offers on invoices carrying F1, F3, F4 behaviours plus, for F2, every funded offer after the first on the invoice; a refused attempt is not funded and is no bad money. Money advanced before detection = those advances funded at or before the detection instant of their fraud (all of it when undetected). False positives (orchestrator ruling): a refusal or alert on an invoice that carries no behaviour; a refusal required by program terms is not one. An invoice sharing a key with an F2 subject is treated as that subject. Baselines raise no alerts. Detections are sorted by (fraud, subject).
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.
+
+### D-s6-l6a-19: Strategy A data exposure  (PROVISIONAL)
+Decision: supplier and factors as for D (the schedule the supplier gives each factor); operator and log 0: spreadsheet funding has no operator and no log.
+Consequences: FR-BL-01 to FR-BL-03, FR-BL-05.

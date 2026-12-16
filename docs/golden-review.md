@@ -14,7 +14,7 @@ No other golden value is bent to the output. Reversed since the first version of
 
 - S03 `submit_offer` code is `financing.grade_below_minimum` again (SRS scenario 3, FR-SRC-02): the node accepts supplier-system evidence as Unverified grade C (D-s4-l4e-6 reverses D-s4-l4e-1).
 - S13 `false_positives` is 0 (a stale-evidence refusal is a program term, not an accusation of a clean invoice, D-s4-l4e-7). It briefly held 1 under the old metric.
-- S01 golden (three registration leaves then three release leaves, tree size 6 after the tick, no alerts) is derived from the SRS ("no alerts; every purchase settles") and was not changed.
+- S01 golden (three registration leaves then three release leaves, tree size 6 after the tick, no alerts) is derived from the SRS ("no alerts; every purchase settles"). One timeline value was corrected by hand: row 18 (schedule_run) tree_size 3 to 6, because the harness schedule_run calls node.tick(), which settles every verified-paid purchase, so the release leaves are appended during the run. The SRS does not fix the tree size on that row; final size and row 19 are unchanged.
 
 ## Defects the scenarios exposed (fixed in this lane)
 

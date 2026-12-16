@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 factorcheck-mock-portal = { path = "../mock-portal" }
+rustls = { version = ">=0.23, <0.23.48", default-features = false, features = ["std", "ring", "tls12"] }
 
 [dev-dependencies]
 factorcheck-domain = { path = "../../crates/domain" }

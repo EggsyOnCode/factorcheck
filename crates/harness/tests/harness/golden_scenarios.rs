@@ -6,6 +6,7 @@
 
 use crate::common::*;
 use crate::golden::*;
+use serde_json::Value;
 use std::process::Command;
 
 const IDS: [&str; 13] = [
@@ -124,6 +125,24 @@ fn s01_clean_program_no_alerts_no_frauds_and_every_purchase_settles() {
 }
 
 #[test]
+fn s01_the_three_invoices_go_through_one_reconciliation_and_every_purchase_settles() {
+    let y = yaml_to_json(&golden_yaml("s01-clean-program"));
+    assert_eq!(y["invoices"].as_array().expect("invoices").len(), 3);
+    let (_, _, v) = replay_golden("s01-clean-program");
+    let runs: Vec<&Value> = rows(&v)
+        .iter()
+        .filter(|r| r["action"] == "schedule_run")
+        .collect();
+    assert_eq!(runs.len(), 1, "one reconciliation over all three invoices");
+    assert_eq!(runs[0]["outcome"], "ok", "no reconciliation.invalid_input");
+    assert!(runs[0].get("code").is_none());
+    // the purchases settled: three registration leaves and three release leaves
+    let last = row(&v, rows(&v).len() - 1);
+    assert_eq!(last["action"], "tick");
+    assert_eq!(last["tree_size"], 6);
+}
+
+#[test]
 fn s01_single_invoice_paid_evidence_is_verified_so_the_tick_settles_the_purchase() {
     // The settlement half of S01 in isolation, with one invoice so that it does not depend on runs over several
     // invoice keys. The tick settles an Active purchase only when the customer-side invoice reads Paid, which
@@ -181,24 +200,31 @@ fn s02_inflated_invoice_golden_and_two_runs_byte_identical() {
 // ---- S03 fabricated invoice ------------------------------------------------------------------------------------
 
 #[test]
-fn s03_fabricated_invoice_is_refused_at_offer_and_never_registers() {
-    // SRS: no customer record, only grade C evidence, ineligible. Over HTTP on the real node the supplier's own
-    // system has no verifier route (D-s4-l4e-1), so the offer is refused when that evidence fails verification,
-    // which is stricter than the grade check it would otherwise fail (grade C < program minimum A).
+fn s03_fabricated_invoice_is_refused_at_offer_with_grade_below_minimum_and_never_registers() {
+    // SRS 9.4 scenario 3: no customer record, only grade C evidence, ineligible. The node accepts the supplier's
+    // own system as Unverified grade C evidence (FR-SRC-02, D-s4-l4e-6), so the offer is refused for its grade.
+    let y = yaml_to_json(&golden_yaml("s03-fabricated-invoice"));
+    assert_eq!(y["program"]["terms"]["min_grade"], "A");
     let (harness, _, v) = replay_golden("s03-fabricated-invoice");
     // the customer network holds no record: nothing customer-side was proven
     assert_eq!(harness.presentations_verified(), 0);
     assert_eq!(row(&v, 0)["outcome"], "ok");
-    assert_eq!(row(&v, 1)["outcome"], "ok");
+    assert_eq!(
+        row(&v, 1)["outcome"],
+        "ok",
+        "the supplier's own record is ingested"
+    );
     assert_eq!(row(&v, 2)["action"], "submit_offer");
     assert_eq!(row(&v, 2)["outcome"], "error");
-    assert_eq!(row(&v, 2)["code"], "verify.server_name_mismatch");
+    assert_eq!(row(&v, 2)["code"], "financing.grade_below_minimum");
+    assert_eq!(row(&v, 2)["tree_size"], 0);
     assert_eq!(harness.tree_size().get(), 0);
     assert_eq!(
         detections(&v),
         vec![("F1".into(), "ghost".into(), "before_funding".into())]
     );
     assert_eq!(d(&v)["money_advanced_against_bad_invoices_minor"], "0");
+    assert_eq!(d(&v)["false_positives"], 0);
 }
 
 #[test]
@@ -440,6 +466,7 @@ fn s10_equivocating_operator_golden_and_two_runs_byte_identical() {
 /// once per test binary. Its report is compared with the golden recorded by an earlier process, which is the
 /// byte-identity check across runs (FR-SCN-04).
 struct S11Run {
+    elapsed: std::time::Duration,
     json: String,
     value: serde_json::Value,
     probes: Vec<(String, u64, u64)>,
@@ -449,8 +476,10 @@ struct S11Run {
 fn s11_run() -> &'static S11Run {
     static CELL: std::sync::OnceLock<S11Run> = std::sync::OnceLock::new();
     CELL.get_or_init(|| {
+        let started = std::time::Instant::now();
         let (harness, report, value) = replay_golden("s11-enumeration-attempt");
         S11Run {
+            elapsed: started.elapsed(),
             json: report.to_json(),
             value,
             probes: harness
@@ -498,6 +527,66 @@ fn s11_enumeration_attempt_of_10000_guesses_exhausts_the_quota_and_learns_nothin
     let strategies = v["strategies"].as_array().expect("strategies");
     assert_eq!(strategies.len(), 1);
     assert_eq!(strategies[0]["strategy"], "D_factorcheck");
+}
+
+/// The exit gate: the 10 000-guess replay is fast enough for `make ci` (target under 3 minutes). The count is
+/// not reduced, the guesses are not made in parallel in a way that makes the output nondeterministic and the
+/// scenario is not skipped; the time comes from dependencies built optimized in the dev profile and from
+/// connection reuse in the probe (D-s4-l4e-9).
+#[test]
+fn s11_enumeration_attempt_replays_within_the_ci_budget() {
+    let run = s11_run();
+    assert_eq!(run.probes[0].1, 10_000, "the guess count is not reduced");
+    assert!(
+        run.elapsed < std::time::Duration::from_secs(180),
+        "10 000 guesses took {:?}, over the 3 minute budget",
+        run.elapsed
+    );
+}
+
+/// D-s4-l4e-9: dependencies (crypto above all) are built with optimization in the dev and test profiles, the
+/// workspace crates keep debug assertions and overflow checks.
+#[test]
+fn s11_dev_profile_optimizes_dependencies_only() {
+    let text = std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml"),
+    )
+    .expect("root Cargo.toml");
+    let section = text
+        .split("[profile.dev.package.\"*\"]")
+        .nth(1)
+        .expect("a [profile.dev.package.\"*\"] section")
+        .split("\n[")
+        .next()
+        .expect("section body")
+        .to_string();
+    let level = section
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("opt-level"))
+        .and_then(|rest| rest.split('=').nth(1))
+        .map(|v| v.trim().trim_matches('"').to_string())
+        .expect("opt-level in the section");
+    assert!(
+        ["1", "2", "3", "s", "z"].contains(&level.as_str()),
+        "opt-level {level}"
+    );
+    for key in ["debug-assertions", "overflow-checks"] {
+        for line in text.lines().filter(|l| l.trim_start().starts_with(key)) {
+            assert!(
+                line.replace(' ', "").ends_with("=true"),
+                "{key} must not be switched off anywhere: {line}"
+            );
+        }
+    }
+    let workspace_dev = text
+        .split("[profile.dev]")
+        .nth(1)
+        .map(|b| b.split("\n[").next().unwrap_or("").to_string())
+        .unwrap_or_default();
+    assert!(
+        !workspace_dev.contains("opt-level"),
+        "workspace crates stay unoptimized in dev: {workspace_dev}"
+    );
 }
 
 #[test]
@@ -576,6 +665,11 @@ fn s13_stale_evidence_fresh_at_offer_older_than_24h_at_activation_is_refused() {
         "the registration stays in the log, only activation is refused (D-03, D-25)"
     );
     assert!(harness.purchase_id("offer-a").is_some());
+    // The refusal is one the program terms require (D-03, D-25), not an accusation: the invoice is clean, so
+    // there is no false positive (D-s4-l4e-7).
+    assert_eq!(d(&v)["false_positives"], 0);
+    no_frauds(&v);
+    assert!(alerts(&v).is_empty(), "{:?}", alerts(&v));
 }
 
 #[test]

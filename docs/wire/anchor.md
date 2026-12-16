@@ -52,7 +52,12 @@ request  {"program_id": hex32, "epoch": u32, "size": u64, "root": hex32, "nonce"
 ```
 
 The operator signs only if (1) epoch (and, for a standalone operator, program) are its own; (2) `root` equals the
-root its own copy of the log has at `size`; (3) `size` exceeds the last size it signed for the program and `nonce`
-is the last nonce plus one (first anchor: 1); (4) the RFC 9162 consistency proof, taken from its own log, verifies
-between its own stored last signed root and `root`. An identical repeat of its last signed request is answered
-again with the same signature. The client is `HttpCoSigner` in `crates/adapters/voprf-client`.
+root its own copy of the log has at `size`; (3) it reads the chain's latest anchor for the program first, on every
+request, and `nonce` is that anchor's nonce plus one (1 when there is none), `size` exceeds the anchor's size, the
+epoch equals the anchor's, the anchor's root equals its own log's root at the anchor's size, and the RFC 9162
+consistency proof, taken from its own log, verifies from the anchored (size, root) to `(size, root)` (FR-REG-09's
+previous anchored root); (4) from its own state: `size` is at least the last size it signed for the program, with the
+same root when equal, and the consistency proof from its own last signed (size, root) verifies when greater. The new
+state is stored before the answer; the stored size never decreases. A chain that cannot answer gives 503 and no
+signature. An identical repeat of its last signed request is answered again with the same signature while the chain
+has not used the nonce; once it has, the request is refused. (D-s5-l5c-1, amending D-s5-l5b-1 and D-s5-l5b-2.) The client is `HttpCoSigner` in `crates/adapters/voprf-client`.

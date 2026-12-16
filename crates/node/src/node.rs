@@ -109,6 +109,7 @@ struct Ticker {
 pub struct Node {
     api: Server,
     operators: [Mutex<Option<Server>>; 3],
+    restart: Restart,
     operator_addrs: [SocketAddr; 3],
     share_keys: [SharePublicKey; 3],
     epoch: KeyEpoch,
@@ -120,6 +121,18 @@ pub struct Node {
     dev_dealer: bool,
     anchor_configured: bool,
     ticker: Option<Ticker>,
+}
+
+/// What `restart_operator` needs to start a stopped operator again exactly as `Node::start` did.
+struct Restart {
+    config: NodeConfig,
+    rng_seed: [u8; 32],
+    roots: String,
+    keys: StoredKeys,
+    clock: ClockRef,
+    base_dir: PathBuf,
+    tag_log: Arc<MemTagLog>,
+    chain: Option<Arc<EvmAnchor>>,
 }
 
 const SIMULATED_NOTICE: &str =
@@ -304,6 +317,7 @@ fn start_operator(
     keys: StoredKeys,
     clock: &ClockRef,
     attestation: SimulatedOnlyAttestation,
+    bind: SocketAddr,
 ) -> Result<Server, NodeError> {
     let OperatorParts {
         index,
@@ -341,7 +355,7 @@ fn start_operator(
             body: answer.body.into_bytes(),
         }
     });
-    Server::start_with(handler, SocketAddr::from(([127, 0, 0, 1], 0)))
+    Server::start_with(handler, bind)
         .map_err(|e| NodeError::Io(format!("operator {index}: {}", e.kind())))
 }
 
@@ -353,6 +367,40 @@ struct AnchorWiring {
     publisher: Arc<EvmAnchor>,
     signers: Vec<AnchorSigner>,
     addresses: [[u8; 20]; 3],
+}
+
+/// Opens operator `i`'s (0 to 2) anchor signer from `state_dir`/operator-N-anchor.state with the node's log and
+/// the chain it reads the latest anchor from (D-s5-l5c-1). A missing state file is a first run.
+fn open_signer(
+    config: &AnchorConfig,
+    i: usize,
+    state_dir: &Path,
+    tag_log: &Arc<MemTagLog>,
+    chain: &Arc<EvmAnchor>,
+) -> Result<AnchorSigner, NodeError> {
+    let text: Zeroizing<String> = Zeroizing::new(
+        config.operator_keys[i]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    );
+    let key = AnchorKey::from_hex(&text)
+        .map_err(|_| config_error("anchor.operators.key", "not a valid key"))?;
+    AnchorSigner::open(
+        config.chain_id,
+        config.contract,
+        key,
+        tag_log.clone() as Arc<dyn TagLogStore + Send + Sync>,
+        chain.clone() as Arc<dyn Anchor + Send + Sync>,
+        &state_dir.join(format!("operator-{}-anchor.state", i + 1)),
+    )
+    .map_err(|e| {
+        NodeError::Config(format!(
+            "anchor.state_dir: operator {} state is not usable ({})",
+            i + 1,
+            e.code()
+        ))
+    })
 }
 
 /// Connects to the chain (refusing to start when it is unreachable or not the configured contract) and opens
@@ -385,33 +433,17 @@ fn anchor_wiring(
             e.code()
         ))
     })?;
+    let publisher = Arc::new(publisher);
     let state_dir = resolve(base, &config.state_dir);
     let mut signers = Vec::new();
     let mut addresses = [[0u8; 20]; 3];
-    for (i, key) in config.operator_keys.iter().enumerate() {
-        let text: Zeroizing<String> =
-            Zeroizing::new(key.iter().map(|b| format!("{b:02x}")).collect());
-        let key = AnchorKey::from_hex(&text)
-            .map_err(|_| config_error("anchor.operators.key", "not a valid key"))?;
-        let signer = AnchorSigner::open(
-            config.chain_id,
-            config.contract,
-            key,
-            tag_log.clone() as Arc<dyn TagLogStore + Send + Sync>,
-            &state_dir.join(format!("operator-{}-anchor.state", i + 1)),
-        )
-        .map_err(|e| {
-            NodeError::Config(format!(
-                "anchor.state_dir: operator {} state is not usable ({})",
-                i + 1,
-                e.code()
-            ))
-        })?;
+    for i in 0..config.operator_keys.len() {
+        let signer = open_signer(config, i, &state_dir, tag_log, &publisher)?;
         addresses[i] = signer.address();
         signers.push(signer);
     }
     Ok(AnchorWiring {
-        publisher: Arc::new(publisher),
+        publisher,
         signers,
         addresses,
     })
@@ -462,6 +494,9 @@ impl Node {
         let store = SharedStore(Arc::new(MemStore::new()));
         let keys = StoredKeys::new(store.clone());
         let tag_log: Arc<MemTagLog> = Arc::new(MemTagLog::new());
+        let restart_config = config.clone();
+        let restart_roots = roots.clone();
+        let restart_base = base_dir.clone();
         let (anchor_chain, anchor_signers) = match &config.anchor {
             Some(anchor) => {
                 let wiring = anchor_wiring(anchor, &base_dir, &tag_log)?;
@@ -469,6 +504,10 @@ impl Node {
             }
             None => (None, Vec::new()),
         };
+        let restart_chain = anchor_chain.as_ref().map(|(chain, _)| chain.clone());
+        let restart_log = tag_log.clone();
+        let restart_keys = keys.clone();
+        let restart_clock = clock_ref.clone();
         let mut anchor_signers = anchor_signers.into_iter();
         let mut started = Vec::new();
         let mut shares = shares.into_iter();
@@ -485,6 +524,7 @@ impl Node {
                 keys.clone(),
                 &clock_ref,
                 attestation()?,
+                SocketAddr::from(([127, 0, 0, 1], 0)),
             );
             match server {
                 Ok(server) => started.push(server),
@@ -517,11 +557,23 @@ impl Node {
             Ok(parts) => {
                 let [a, b, c]: [Server; 3] =
                     started.try_into().map_err(|_| NodeError::TagDerivation)?;
-                let node = parts.finish([
-                    Mutex::new(Some(a)),
-                    Mutex::new(Some(b)),
-                    Mutex::new(Some(c)),
-                ]);
+                let node = parts.finish(
+                    [
+                        Mutex::new(Some(a)),
+                        Mutex::new(Some(b)),
+                        Mutex::new(Some(c)),
+                    ],
+                    Restart {
+                        config: restart_config,
+                        rng_seed,
+                        roots: restart_roots,
+                        keys: restart_keys,
+                        clock: restart_clock,
+                        base_dir: restart_base,
+                        tag_log: restart_log,
+                        chain: restart_chain,
+                    },
+                );
                 if dev_dealer {
                     // The dealer warning was written while dealing; nothing more to say about it.
                 }
@@ -693,6 +745,58 @@ impl Node {
         }
     }
 
+    /// Starts a stopped operator `index` (1 to 3) again on the SAME address, reopening its anchor signer from its
+    /// state file (a missing file is a first run) with the node's log and chain (D-s5-l5c-1). False for an
+    /// unknown or running operator, or when the operator cannot be started. Fault injection like `stop_operator`.
+    pub fn restart_operator(&self, index: u8) -> bool {
+        let Some(slot) = usize::from(index)
+            .checked_sub(1)
+            .and_then(|i| self.operators.get(i).map(|s| (i, s)))
+        else {
+            return false;
+        };
+        let (i, slot) = slot;
+        let mut guard = locked(slot);
+        if guard.is_some() {
+            return false;
+        }
+        match self.start_again(i) {
+            Some(server) => {
+                *guard = Some(server);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn start_again(&self, i: usize) -> Option<Server> {
+        let r = &self.restart;
+        let (shares, _) = key_shares(&r.config, &mut std::io::sink()).ok()?;
+        let share = shares.into_iter().nth(i)?;
+        let anchor = match (&r.config.anchor, &r.chain) {
+            (Some(config), Some(chain)) => {
+                let state_dir = resolve(&r.base_dir, &config.state_dir);
+                Some(open_signer(config, i, &state_dir, &r.tag_log, chain).ok()?)
+            }
+            _ => None,
+        };
+        let attestation = SimulatedOnlyAttestation::new(&r.roots).ok()?;
+        start_operator(
+            &r.config,
+            &r.rng_seed,
+            OperatorParts {
+                index: u8::try_from(i + 1).ok()?,
+                share,
+                anchor,
+            },
+            r.keys.clone(),
+            &r.clock,
+            attestation,
+            self.operator_addrs[i],
+        )
+        .ok()
+    }
+
     /// The factor client of FR-REG-02: blinds `invoice_key` once, sends the blinded element with the signed
     /// `intent` to every operator over HTTP, verifies each DLEQ proof against that operator's published share
     /// key, and combines at least two evaluations into the tag for `epoch`. The same invoice key gives the same
@@ -834,8 +938,9 @@ struct Parts2 {
 }
 
 impl Parts2 {
-    fn finish(self, operators: [Mutex<Option<Server>>; 3]) -> Node {
+    fn finish(self, operators: [Mutex<Option<Server>>; 3], restart: Restart) -> Node {
         Node {
+            restart,
             api: self.api,
             operators,
             operator_addrs: self.operator_addrs,

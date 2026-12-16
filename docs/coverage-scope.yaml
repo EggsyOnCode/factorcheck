@@ -248,3 +248,7 @@ files:
     lane: s5-l5b
   - path: crates/adapters/voprf-client/src/cosigner.rs
     lane: s5-l5b
+  - path: services/operator/src/anchor.rs
+    lane: s5-l5c
+  - path: crates/node/src/node.rs
+    lane: s5-l5c

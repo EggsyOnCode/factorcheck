@@ -1,13 +1,14 @@
-//! Anchor co-signing of one operator (FR-REG-09, FR-REG-08, I6, D-09, D-s5-l5b-1).
+//! Anchor co-signing of one operator (FR-REG-09, FR-REG-08, I6, D-09, D-s5-l5c-1).
 //!
 //! The operator signs the EIP-712 `Anchor` digest of `docs/wire/anchor.md` with its own secp256k1 anchor key
 //! (separate from its VOPRF share). It signs only a root it recomputes from its own copy of the log, that
 //! extends what it signed before (RFC 9162 consistency proof taken from its own log and verified against the
-//! root in its own persistent state, never against a root the proposer supplies), with the next nonce.
+//! root in its own persistent state, never against a root the proposer supplies), and that extends the latest
+//! anchor the chain holds, with the chain's next nonce (D-s5-l5c-1).
 
 use factorcheck_domain::registry::verify_consistency;
 use factorcheck_domain::shared::{MerkleRoot, ProgramId, TreeSize};
-use factorcheck_ports::{AnchorSignature, PortError, TagLogStore};
+use factorcheck_ports::{Anchor, AnchorSignature, PortError, TagLogStore};
 use k256::ecdsa::{RecoveryId, SigningKey};
 use sha3::{Digest, Keccak256};
 use std::collections::BTreeMap;
@@ -134,6 +135,7 @@ pub struct AnchorSigner {
     contract: [u8; 20],
     key: AnchorKey,
     log: Arc<dyn TagLogStore + Send + Sync>,
+    chain: Arc<dyn Anchor + Send + Sync>,
     path: PathBuf,
     last: Mutex<BTreeMap<[u8; 32], Signed>>,
 }
@@ -226,6 +228,7 @@ impl AnchorSigner {
         contract: [u8; 20],
         key: AnchorKey,
         log: Arc<dyn TagLogStore + Send + Sync>,
+        chain: Arc<dyn Anchor + Send + Sync>,
         state_path: &Path,
     ) -> Result<AnchorSigner, PortError> {
         let last = match std::fs::read(state_path) {
@@ -238,6 +241,7 @@ impl AnchorSigner {
             contract,
             key,
             log,
+            chain,
             path: state_path.to_path_buf(),
             last: Mutex::new(last),
         })
@@ -290,7 +294,7 @@ impl AnchorSigner {
         })
     }
 
-    /// Signs `(program, epoch, size, root, nonce)` if every rule of D-s5-l5b-1 holds; `Integrity` for a
+    /// Signs `(program, epoch, size, root, nonce)` if every rule of D-s5-l5c-1 holds; `Integrity` for a
     /// refusal, `Unavailable` when the log or the state file cannot answer. Serialized: one request at a time.
     pub fn sign(
         &self,
@@ -322,35 +326,85 @@ impl AnchorSigner {
         if own.as_bytes() != root {
             return Err(PortError::Integrity);
         }
+        self.check_chain(program, epoch, size, root, nonce)?;
         let Some(previous) = guard.get(program.as_bytes()).copied() else {
-            if nonce != 1 {
-                return Err(PortError::Integrity);
-            }
             return self.record(&mut guard, request);
         };
-        if previous == request {
+        if previous.epoch != epoch || size < previous.size {
+            return Err(PortError::Integrity);
+        }
+        if size == previous.size {
+            if previous.root != *root {
+                return Err(PortError::Integrity);
+            }
+            // The same (size, root) again, for a nonce the chain has not used: the same answer.
             return self.signature(&request);
         }
-        if previous.epoch != epoch
-            || nonce != previous.nonce.checked_add(1).ok_or(PortError::Integrity)?
-            || size <= previous.size
+        self.verify_extension(program, previous.size, &previous.root, size, root)?;
+        self.record(&mut guard, request)
+    }
+
+    /// Rule 2 of D-s5-l5c-1: the proposal continues exactly what the chain holds (FR-REG-09 "previous anchored
+    /// root"). A chain that cannot answer is `Unavailable`.
+    fn check_chain(
+        &self,
+        program: &ProgramId,
+        epoch: u32,
+        size: u64,
+        root: &[u8; 32],
+        nonce: u64,
+    ) -> Result<(), PortError> {
+        let latest = self
+            .chain
+            .latest(program)
+            .map_err(|_| PortError::Unavailable)?;
+        let Some(anchored) = latest else {
+            return if nonce == 1 {
+                Ok(())
+            } else {
+                Err(PortError::Integrity)
+            };
+        };
+        let anchored_size = anchored.size.get();
+        if nonce != anchored.nonce.checked_add(1).ok_or(PortError::Integrity)?
+            || size <= anchored_size
+            || epoch != anchored.epoch.get()
         {
             return Err(PortError::Integrity);
         }
+        let own = self
+            .log
+            .root_at(program, TreeSize::new(anchored_size))
+            .map_err(log_error)?;
+        if own.as_bytes() != anchored.root.as_bytes() {
+            return Err(PortError::Integrity);
+        }
+        self.verify_extension(program, anchored_size, anchored.root.as_bytes(), size, root)
+    }
+
+    /// An RFC 9162 consistency proof taken from the operator's own log, verified against `(old, old_root)` it
+    /// already trusts and the recomputed `(new, new_root)`.
+    fn verify_extension(
+        &self,
+        program: &ProgramId,
+        old: u64,
+        old_root: &[u8; 32],
+        new: u64,
+        new_root: &[u8; 32],
+    ) -> Result<(), PortError> {
         let proof = self
             .log
-            .consistency(program, TreeSize::new(previous.size), TreeSize::new(size))
+            .consistency(program, TreeSize::new(old), TreeSize::new(new))
             .map_err(log_error)?;
-        if proof.old_size.get() != previous.size || proof.new_size.get() != size {
+        if proof.old_size.get() != old || proof.new_size.get() != new {
             return Err(PortError::Integrity);
         }
         verify_consistency(
             &proof,
-            &MerkleRoot::from_bytes(previous.root),
-            &MerkleRoot::from_bytes(*root),
+            &MerkleRoot::from_bytes(*old_root),
+            &MerkleRoot::from_bytes(*new_root),
         )
-        .map_err(|_| PortError::Integrity)?;
-        self.record(&mut guard, request)
+        .map_err(|_| PortError::Integrity)
     }
 
     /// Persists `request` as the last signed anchor, then answers with its signature.

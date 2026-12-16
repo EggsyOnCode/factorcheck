@@ -3,7 +3,7 @@
 //! key (FR-SCN-01, FR-REC-01, FR-REC-06, D-s4-l4wire-1). F3 and F4 are detected from what these opened outputs
 //! contain, never from the harness's own truth.
 
-use crate::runner::{money, Failure, Harness, OpenedAlert, Outcome};
+use crate::runner::{money, Failure, Harness, I8Fact, OpenedAlert, Outcome};
 use crate::support::derive;
 use factorcheck_app::{ReconciliationService, ScheduleRun, SubmitSealedInput};
 use factorcheck_domain::reconciliation::{
@@ -28,7 +28,13 @@ fn bad_input() -> Failure {
 impl Harness {
     /// One `schedule_run` timeline entry: the whole sealed round trip. The node computes in simulated enclave
     /// mode (FR-REC-09), so the report marks the entry `simulated`.
-    pub(crate) fn schedule_run(&mut self, key: String, start: Date, end: Date) -> Outcome {
+    pub(crate) fn schedule_run(
+        &mut self,
+        key: String,
+        label: &str,
+        start: Date,
+        end: Date,
+    ) -> Outcome {
         let period = RunPeriod { start, end };
         self.call("ReconciliationService::schedule");
         let run = self.remote.schedule(ScheduleRun {
@@ -51,9 +57,50 @@ impl Harness {
             self.clock.set(closes);
             self.refresh_proofs()?;
         }
+        let facts = self.i8_rows(label);
         let outcome = self.exchange(&key, run, period, &hpke);
+        self.i8.extend(facts);
         self.clock.set(entry_time);
         outcome
+    }
+
+    /// The two sides of I8 per customer at this run (FR-REC-05): what the factors still have outstanding on
+    /// the registered, open purchases of the customer's invoices, and the approved-unpaid sum of the invoices the
+    /// supplier proves (the same invoices `supplier_input` sends).
+    fn i8_rows(&self, label: &str) -> Vec<I8Fact> {
+        let mut rows: BTreeMap<String, (i128, i128)> = BTreeMap::new();
+        for (handle, inv) in &self.invoices {
+            let (Some(page), Some(_)) = (self.latest_page.get(handle), self.proofs.get(handle))
+            else {
+                continue;
+            };
+            let paid = if page.paid_date.is_some() {
+                page.amount_minor
+            } else {
+                0
+            };
+            rows.entry(inv.def.customer.clone()).or_default().1 +=
+                (page.amount_minor - paid).max(0);
+        }
+        for offer in self.offers.values() {
+            if !offer.registered || offer.closed {
+                continue;
+            }
+            let Some(inv) = self.invoices.get(&offer.invoice) else {
+                continue;
+            };
+            let received: i128 = offer.receipts.iter().map(|(_, amount)| amount).sum();
+            rows.entry(inv.def.customer.clone()).or_default().0 +=
+                (offer.advance - received).max(0);
+        }
+        rows.into_iter()
+            .map(|(customer, (outstanding, approved))| I8Fact {
+                run: label.to_string(),
+                customer,
+                outstanding_minor: outstanding,
+                approved_unpaid_minor: approved,
+            })
+            .collect()
     }
 
     /// Seals every participant's input, ticks the node and opens each participant's own output.

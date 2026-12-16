@@ -25,6 +25,12 @@ pub struct Enumeration {
     pub success_bp: u64,
     /// Recovered keys per owning factor.
     pub learned_by_owner: BTreeMap<String, u64>,
+    /// Sorted 1-based positions, in the candidate list, of the victim keys the list contains (the first
+    /// occurrence of each).
+    pub victim_positions: Vec<u64>,
+    /// 1-based position of the first victim key if the same candidates were ordered by |dPO| + |dRef| to the
+    /// window centre, ties in the attacker's favour; `None` when the list holds no victim key.
+    pub closest_first_position: Option<u64>,
 }
 
 /// What strategy B measured besides the report metrics.
@@ -82,23 +88,17 @@ impl Template {
     }
 }
 
-/// Runs the enumeration attack: the attacker holds the salt, sweeps a grid of PO ordinals by reference ordinals
-/// centred on the ordinals it has seen, for every customer it has invoices of, and looks each digest up among the
-/// registrations of others.
-fn enumerate(
-    model: &Model<'_>,
-    salt: &[u8; 32],
-    registry: &BTreeMap<[u8; 32], usize>,
-    attacker: &str,
-    guesses: u64,
-) -> Result<(Enumeration, BTreeSet<[u8; 32]>), HarnessError> {
-    let others: BTreeMap<[u8; 32], &Attempt> = registry
-        .iter()
-        .map(|(d, i)| (*d, &model.attempts[*i]))
-        .filter(|(_, a)| a.factor != attacker)
-        .collect();
-    let mut tried = 0u64;
-    let mut learned: BTreeMap<[u8; 32], (&str, [u8; 32])> = BTreeMap::new();
+/// One slot of the attacker's candidate list: the invoice key (None when the guessed reference does not
+/// normalize) and its distance to the centre of its window (|dPO| + |dRef|, for the closest-first order).
+struct Slot {
+    key: Option<[u8; 32]>,
+    distance: u64,
+}
+
+/// The attacker's candidate list in attack order (D-s6-l6d-1): a grid of PO ordinals (outer) by reference
+/// ordinals (inner) centred on the ordinals it has seen, for every customer it has invoices of, with the guess
+/// budget shared between the customers. One slot per guess. Independent of the salt and of the registry.
+fn plan(model: &Model<'_>, attacker: &str, guesses: u64) -> Result<Vec<Slot>, HarnessError> {
     let mut customers = BTreeSet::new();
     // The invoices the attacker learns formats from: its own, else (it has no offers) the supplier's schedule.
     let own: Vec<&str> = model
@@ -129,6 +129,7 @@ fn enumerate(
         }
     }
     let side = (guesses / (windows.len().max(1) as u64)).isqrt();
+    let mut slots = Vec::new();
     for handle in windows {
         let Some(def) = model.scenario.invoices.iter().find(|d| d.handle == handle) else {
             continue;
@@ -150,32 +151,82 @@ fn enumerate(
         let ref_start = reference.ordinal.saturating_sub(side / 2).max(1);
         let pos: Vec<_> = (po_start..po_start + side)
             .map(|n| {
-                PoNumber::new(&po.render(n))
+                let normalized = PoNumber::new(&po.render(n))
                     .ok()
-                    .and_then(|p| profile.normalize_po(&p).ok())
+                    .and_then(|p| profile.normalize_po(&p).ok());
+                (n, normalized)
             })
             .collect();
         let refs: Vec<_> = (ref_start..ref_start + side)
             .map(|n| {
-                CustomerInvoiceRef::new(&reference.render(n))
+                let normalized = CustomerInvoiceRef::new(&reference.render(n))
                     .ok()
-                    .and_then(|r| profile.normalize_ref(&r).ok())
+                    .and_then(|r| profile.normalize_ref(&r).ok());
+                (n, normalized)
             })
             .collect();
-        for p in pos.iter() {
-            for r in refs.iter() {
-                tried += 1;
-                let (Some(p), Some(r)) = (p, r) else {
-                    continue;
+        for (pn, p) in pos.iter() {
+            for (rn, r) in refs.iter() {
+                let distance = pn.abs_diff(po.ordinal) + rn.abs_diff(reference.ordinal);
+                let key = match (p, r) {
+                    (Some(p), Some(r)) => Some(*derive_invoice_key(customer, p, r).as_bytes()),
+                    _ => None,
                 };
-                let key = *derive_invoice_key(customer, p, r).as_bytes();
-                let d = digest(salt, &key);
-                if let Some(victim) = others.get(&d) {
-                    learned.insert(d, (victim.factor.as_str(), key));
-                }
+                slots.push(Slot { key, distance });
             }
         }
     }
+    Ok(slots)
+}
+
+/// The invoice keys the attacker of strategy B guesses, in attack order, one slot per guess (`None` where the
+/// guessed references do not normalize). The FactorCheck probe evaluates this same list (D-s6-l6d-1).
+pub fn candidates(
+    scenario: &Scenario,
+    attacker: &str,
+    guesses: u64,
+) -> Result<Vec<Option<[u8; 32]>>, HarnessError> {
+    let model = Model::new(scenario)?;
+    Ok(plan(&model, attacker, guesses)?
+        .into_iter()
+        .map(|s| s.key)
+        .collect())
+}
+
+/// Runs the enumeration attack: the attacker holds the salt, sweeps the candidate list and looks each digest up
+/// among the registrations of others.
+fn enumerate(
+    model: &Model<'_>,
+    salt: &[u8; 32],
+    registry: &BTreeMap<[u8; 32], usize>,
+    attacker: &str,
+    guesses: u64,
+) -> Result<(Enumeration, BTreeSet<[u8; 32]>), HarnessError> {
+    let others: BTreeMap<[u8; 32], &Attempt> = registry
+        .iter()
+        .map(|(d, i)| (*d, &model.attempts[*i]))
+        .filter(|(_, a)| a.factor != attacker)
+        .collect();
+    let slots = plan(model, attacker, guesses)?;
+    let mut learned: BTreeMap<[u8; 32], (&str, [u8; 32])> = BTreeMap::new();
+    let mut positions: BTreeMap<[u8; 32], u64> = BTreeMap::new();
+    let mut nearest: Option<u64> = None;
+    for (i, slot) in slots.iter().enumerate() {
+        let Some(key) = slot.key else {
+            continue;
+        };
+        let d = digest(salt, &key);
+        if let Some(victim) = others.get(&d) {
+            learned.insert(d, (victim.factor.as_str(), key));
+            positions.entry(d).or_insert(i as u64 + 1);
+            nearest = Some(nearest.map_or(slot.distance, |n| n.min(slot.distance)));
+        }
+    }
+    // Closest first, ties in the attacker's favour: every candidate strictly nearer comes before the victim.
+    let closest_first_position =
+        nearest.map(|n| 1 + slots.iter().filter(|s| s.distance < n).count() as u64);
+    let mut victim_positions: Vec<u64> = positions.values().copied().collect();
+    victim_positions.sort_unstable();
     let victims = others.len() as u64;
     let recovered = learned.len() as u64;
     let mut learned_by_owner: BTreeMap<String, u64> = BTreeMap::new();
@@ -187,11 +238,13 @@ fn enumerate(
         Enumeration {
             attacker: attacker.to_string(),
             guesses,
-            candidates_tried: tried,
+            candidates_tried: slots.len() as u64,
             victims,
             recovered,
             success_bp: (10_000 * recovered).checked_div(victims).unwrap_or(0),
             learned_by_owner,
+            victim_positions,
+            closest_first_position,
         },
         keys,
     ))

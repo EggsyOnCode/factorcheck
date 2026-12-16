@@ -61,6 +61,25 @@ pub struct ProbeResult {
     pub attempted: u64,
     /// Guesses the operators evaluated (tag derived); the rest were refused by the quota.
     pub evaluated: u64,
+    /// Distinct victim keys whose tag the probe derived and found in the public tag log (D-s6-l6d-1).
+    pub recovered: u64,
+    /// Distinct keys registered by factors other than the probing factor (same definition as strategy B).
+    pub victims: u64,
+    /// `10000 * recovered / victims`, integer division, 0 when there are no victims.
+    pub success_bp: u64,
+}
+
+/// The two sides of invariant I8 for one customer in one `schedule_run` entry (FR-REC-05).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct I8Fact {
+    /// The timeline id of the `schedule_run` entry, for example `run-1`.
+    pub run: String,
+    /// The scenario customer handle.
+    pub customer: String,
+    /// Sum of `max(0, advance - receipts)` over the registered, open purchases of the customer's invoices.
+    pub outstanding_minor: i128,
+    /// Sum of approved-unpaid over the customer's usable invoices.
+    pub approved_unpaid_minor: i128,
 }
 
 /// Replay failure.
@@ -182,6 +201,9 @@ pub struct Harness {
     verified: u64,
     operator_events: Vec<String>,
     probes: Vec<ProbeResult>,
+    /// Tags the probes derived, per probe, awaiting the lookup in the public log at the end of the replay.
+    probe_tags: Vec<Vec<Tag>>,
+    pub(crate) i8: Vec<I8Fact>,
     pub(crate) run_alerts: Vec<OpenedAlert>,
     pub(crate) runs: usize,
     credit_notes: BTreeSet<String>,
@@ -467,6 +489,8 @@ impl Harness {
             verified: 0,
             operator_events: Vec::new(),
             probes: Vec::new(),
+            probe_tags: Vec::new(),
+            i8: Vec::new(),
             run_alerts: Vec::new(),
             runs: 0,
             credit_notes: BTreeSet::new(),
@@ -597,6 +621,7 @@ impl Harness {
             });
             self.sync();
         }
+        self.finish_probes();
         let strategy = self.strategy_d();
         self.check_scenario_expect(&strategy)?;
         self.sync();
@@ -691,7 +716,8 @@ impl Harness {
                 (outcome, None, None)
             }
             Action::ScheduleRun { start, end } => {
-                let outcome = self.schedule_run(key, *start, *end);
+                let label = entry.id.clone().unwrap_or_else(|| format!("entry-{index}"));
+                let outcome = self.schedule_run(key, &label, *start, *end);
                 (outcome, None, None)
             }
             Action::SetPortalTls { invoice, tls13 } => {
@@ -1233,38 +1259,102 @@ impl Harness {
         Ok(derived.tag)
     }
 
-    /// The enumeration attack of scenario 11: `guesses` blind evaluations of guessed invoice references as one
-    /// factor. The operators' quota (FR-REG-06) refuses the evaluations past the limit.
+    /// The enumeration attack of scenario 11: the factor evaluates, in order, the candidate list of strategy B's
+    /// attacker (D-s6-l6d-1) through the real operators. The operators' quota (FR-REG-06) refuses the
+    /// evaluations past the limit. Every evaluated guess yields a tag; `finish_probes` looks the tags up in the
+    /// public log once the replay is over.
     fn probe(&mut self, factor: &str, guesses: u64) -> Outcome {
         let signer = self
             .factors
             .get(factor)
             .and_then(|p| p.signer.clone())
             .ok_or(AppError::NotFound)?;
+        let list = crate::strategies::b::candidates(&self.scenario, factor, guesses)
+            .map_err(Failure::Fatal)?;
         let mut evaluated = 0u64;
-        for guess in 0..guesses {
+        let mut tags = Vec::new();
+        for (guess, candidate) in list.iter().enumerate() {
+            let Some(bytes) = candidate else {
+                continue;
+            };
             let expiry = Instant::from_millis(self.clock.instant().millis() + 5 * 60 * 1000);
             let nonce = self.fresh_nonce();
             let purchase = PurchaseId::from_bytes(derive::<16>(
                 "probe-purchase",
-                &[self.scenario.id.as_bytes(), &guess.to_be_bytes()],
+                &[self.scenario.id.as_bytes(), &(guess as u64).to_be_bytes()],
             ));
             let token = signer
                 .sign_intent(&self.program, purchase, expiry, nonce)
                 .map_err(AppError::Port)?;
-            let key = InvoiceKey::from_bytes(sha256(
-                format!("probe-guess|{}|{guess}", self.scenario.id).as_bytes(),
-            ));
-            if self.derive_tag(&token, &key).is_ok() {
+            let key = InvoiceKey::from_bytes(*bytes);
+            if let Ok(tag) = self.derive_tag(&token, &key) {
                 evaluated += 1;
+                tags.push(tag);
             }
         }
         self.probes.push(ProbeResult {
             factor: factor.to_string(),
             attempted: guesses,
             evaluated,
+            recovered: 0,
+            victims: 0,
+            success_bp: 0,
         });
+        self.probe_tags.push(tags);
         Ok(())
+    }
+
+    /// The tags of the register leaves of the real public tag log, read over HTTP like any factor can.
+    fn public_log_tags(&self) -> BTreeSet<Tag> {
+        let size = self.tree_size().get();
+        let target = format!(
+            "/v1/programs/{}/log/leaves?from=0&to={size}",
+            self.program.to_hex()
+        );
+        let mut out = BTreeSet::new();
+        let Some(body) = get_json(self.proxy.addr(), &target) else {
+            return out;
+        };
+        for hex in body["leaves"].as_array().into_iter().flatten() {
+            let Some(text) = hex.as_str() else { continue };
+            let bytes: Vec<u8> = (0..text.len() / 2)
+                .filter_map(|i| u8::from_str_radix(text.get(2 * i..2 * i + 2)?, 16).ok())
+                .collect();
+            if let Ok(leaf) = factorcheck_domain::shared::Leaf::from_wire_bytes(&bytes) {
+                if leaf.leaf_type() == factorcheck_domain::shared::LeafType::Register {
+                    out.insert(*leaf.tag());
+                }
+            }
+        }
+        out
+    }
+
+    /// Looks the tags each probe derived up in the public tag log and counts the victim keys among them: tags
+    /// registered by factors other than the prober (the definition of victims of strategy B, D-s6-l6a-10).
+    fn finish_probes(&mut self) {
+        if self.probes.is_empty() {
+            return;
+        }
+        let log = self.public_log_tags();
+        for (i, tags) in std::mem::take(&mut self.probe_tags).into_iter().enumerate() {
+            let prober = self.probes[i].factor.clone();
+            let victim_tags: BTreeSet<Tag> = self
+                .offers
+                .iter()
+                .filter(|(_, o)| o.registered && o.factor != prober)
+                .filter_map(|(id, _)| self.tags.get(id).copied())
+                .collect();
+            let found: BTreeSet<&Tag> = tags
+                .iter()
+                .filter(|t| log.contains(*t) && victim_tags.contains(*t))
+                .collect();
+            let probe = &mut self.probes[i];
+            probe.victims = victim_tags.len() as u64;
+            probe.recovered = found.len() as u64;
+            probe.success_bp = (10_000 * probe.recovered)
+                .checked_div(probe.victims)
+                .unwrap_or(0);
+        }
     }
 
     fn record_receipt(&mut self, key: String, offer: &str, amount: i128, date: Date) -> Outcome {
@@ -1379,6 +1469,11 @@ impl Harness {
     /// One line per operator fault effect, for example `"operator-2: equivocating evaluation discarded"`.
     pub fn operator_events(&self) -> &[String] {
         &self.operator_events
+    }
+
+    /// The two sides of I8 per `schedule_run` entry and customer, in run order.
+    pub fn i8_facts(&self) -> &[I8Fact] {
+        &self.i8
     }
 
     /// Outcome of each `probe` entry, in order.

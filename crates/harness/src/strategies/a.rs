@@ -30,6 +30,12 @@ pub struct Extras {
     pub horizon: Instant,
     /// Sorted by invoice handle.
     pub audits: Vec<Audit>,
+    /// Number of injected frauds in the scenario.
+    pub injected_frauds: u64,
+    /// For every funded invoice (sorted by handle), the injected frauds an audit of that invoice at first
+    /// funding plus 30 days would see, `audit_sees` applied to every invoice and not only the sampled ones
+    /// (FR-BL-05, D-s6-l6d-2). Frauds whose audit falls after the horizon count 0.
+    pub visible_by_invoice: Vec<u64>,
 }
 
 /// Runs strategy A on the scenario.
@@ -89,6 +95,25 @@ pub fn run(scenario: &Scenario) -> Result<StrategyRun<Extras>, HarnessError> {
             audit_caught.insert(bi, audit.at);
         }
     }
+    let mut visible: BTreeMap<&str, u64> = first_funding.keys().map(|h| (*h, 0)).collect();
+    let mut injected_frauds = 0;
+    for behavior in &scenario.behaviors {
+        let Some((_, subject)) = fraud_of(behavior) else {
+            continue;
+        };
+        injected_frauds += 1;
+        let Some(first) = first_funding.get(subject) else {
+            continue;
+        };
+        let at = first
+            .checked_add_millis(AUDIT_LAG_MS)
+            .map_err(|e| world_error(format!("audit instant: {e:?}")))?;
+        if at <= model.horizon && audit_sees(&model, behavior, subject, at) {
+            if let Some(count) = visible.get_mut(subject) {
+                *count += 1;
+            }
+        }
+    }
     let report = assemble(
         "A_spreadsheet",
         &model,
@@ -103,6 +128,8 @@ pub fn run(scenario: &Scenario) -> Result<StrategyRun<Extras>, HarnessError> {
             sample_size,
             horizon: model.horizon,
             audits,
+            injected_frauds,
+            visible_by_invoice: visible.into_values().collect(),
         },
     })
 }

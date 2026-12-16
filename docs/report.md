@@ -13,7 +13,7 @@ This report compares four ways of stopping a supplier from financing the same in
 
 All four strategies read the identical scenario file: the same invoices, offers, timeline and injected frauds. Strategy D is a replay of that file on the real node composition; strategies A, B and C are deterministic models run on the same loaded scenario, defined in docs/decisions.md (D-21, and D-s6-l6a-1 to D-s6-l6a-21 for the baselines). Runs are deterministic: no clock, no randomness and no floating point is used, so two runs give byte-identical files.
 
-The scenarios were written to exercise the frauds, so the counts below show whether each mechanism can catch a given fraud, not how often frauds happen or how often each mechanism would catch them in the real-world. A fraud counts as detected at the first point where a strategy caught it: before funding, at reconciliation, or after default. Money is in minor units and summed as integers. The D part of every golden is unchanged from the M8 goldens (D-21); the four-strategy results are stored beside them in testdata/scenarios/comparison.
+The scenarios were written to exercise the frauds, so the counts below show whether each mechanism can catch a given fraud, not how often frauds happen or how often each mechanism would catch them in the real world. A fraud counts as detected at the first point where a strategy caught it: before funding, at reconciliation, or after default. Money is in minor units and summed as integers. The D part of every golden is unchanged from the M8 goldens (D-21); the four-strategy results are stored beside them in testdata/scenarios/comparison.
 
 Strategy A audits thirty days after funding (D-s6-l6a-4) and models a 5 percent sample rounded up (D-s6-l6a-2); the baselines get the benefit of the doubt where the decisions say so, for example B uses the same key normalization as D (D-s6-l6a-7) and A is credited with seeing F1, F3 and F4 in the audited invoice (D-s6-l6a-5).
 
@@ -38,6 +38,40 @@ Summed over the 13 golden scenarios; F cells are detected/injected.
 Strategy A audits a sampled invoice 30 days after its first funding (D-s6-l6a-4), and every golden scenario is shorter than 30 days. Inside the 13 goldens A_spreadsheet therefore cannot catch anything by audit, so its row above reflects the horizon of the scenarios and not only the strength of audits. The supplementary section below uses a longer scenario where an audit can happen.
 
 A audits inside the run horizon: 0 of 13
+
+## Charts
+
+The charts show the same numbers as the overall comparison table, summed over the 13 golden scenarios. Each chart is followed by a table with its values.
+
+```mermaid
+xychart-beta
+    title "Injected frauds detected per strategy over the 13 golden scenarios"
+    x-axis ["A_spreadsheet", "B_salted_hash", "C_central_registry", "D_factorcheck"]
+    y-axis "frauds detected" 0 --> 7
+    bar [0, 2, 2, 7]
+```
+
+| strategy | injected frauds detected |
+| --- | --- |
+| A_spreadsheet | 0 |
+| B_salted_hash | 2 |
+| C_central_registry | 2 |
+| D_factorcheck | 7 |
+
+```mermaid
+xychart-beta
+    title "Money advanced against bad invoices per strategy over the 13 golden scenarios"
+    x-axis ["A_spreadsheet", "B_salted_hash", "C_central_registry", "D_factorcheck"]
+    y-axis "minor units" 0 --> 2225760
+    bar [2225760, 1765700, 1765700, 824000]
+```
+
+| strategy | money advanced against bad invoices (minor) |
+| --- | --- |
+| A_spreadsheet | 2225760 |
+| B_salted_hash | 1765700 |
+| C_central_registry | 1765700 |
+| D_factorcheck | 824000 |
 
 ## Per-scenario results
 
@@ -98,12 +132,20 @@ A audits inside the run horizon: 0 of 13
 
 ## Scenario 11: enumeration attempt
 
-In scenario 11 a factor tries to learn other factors' invoice keys by guessing. Against the salted-hash registry (B) the guesses are checked offline against the registry; against FactorCheck (D) every guess has to be evaluated by the operators, which refuse beyond a quota. B recovered 1 of 1 victim keys; D recovered none.
+In scenario 11 a factor tries to learn other factors' invoice keys by guessing. Against the salted-hash registry (B) the guesses are checked offline against the registry; against FactorCheck (D) every guess has to be evaluated by the operators, which refuse beyond a quota. Both attackers use the same candidate list in the same order, and D's guesses go through the real operators and are looked up in the real public tag log. B recovered 1 of 1 victim keys; D recovered 0 of 1 victim keys.
 
 | strategy | guesses attempted | guesses evaluated | keys recovered | victim keys | success (basis points) |
 | --- | --- | --- | --- | --- | --- |
 | B_salted_hash | 10000 | 10000 | 1 | 1 | 10000 |
 | D_factorcheck | 10000 | 1000 | 0 | 1 | 0 |
+
+The quota slows guessing and does not stop it. The operators evaluated 1000 of the 10000 guesses in one hour and refused the rest, a quota of 1000 evaluations per hour. The first victim key lies at position 5051 of 10000 candidates, so a patient single factor would reach it in quota hour 6 and the whole list takes 10 hours. Several colluding factors multiply the rate: with 2 colluding factors the whole list takes 5 hours, and with 10 colluding factors the whole list takes 1 hour.
+
+An attacker who tries the nearest candidates first could need far fewer guesses: in a closest-first order the first victim key would be at position 1, ordered by distance to the centre of the window with ties resolved in the attacker's favour.
+
+The window of candidates is centred on the ordinals the attacker has seen. This attacker has no invoice of its own, so the window is centred using the supplier's schedule (D-s6-l6a-20), which is generous to the attacker for B and D alike.
+
+The two attacks differ in kind. B is offline, unlimited and unseen: the attacker holds the salt, tries every candidate on its own machine, and nobody can see or count the guesses. D is online and bounded per hour: every guess is an evaluation at the operators, counted by the operators, who refuse past the quota. A guess that is right within the quota still tells the attacker that the key is registered, so the quota raises the cost of guessing and gives a chance to notice it; it does not make a guessable reference safe.
 
 ## Supplementary: long horizon
 
@@ -125,7 +167,9 @@ A audits inside the run horizon: 2 of 2
 
 A funded 22 invoices here and audits a sample of 2, so it detected 0 of 8 injected frauds: an audit only finds a fraud when a sampled invoice carries one.
 
-FactorCheck detected 0 of 2 F3 frauds here: the over-advance check is made per customer in aggregate, so a dilution that leaves the customer's total within the advance limit is not seen. The result is included although it is unflattering for D.
+Over every possible sample, not only the one drawn: an audit could see 6 of 8 injected frauds at all (a double sale, for example, is not visible to a field audit); of the 231 possible samples of 2 of 22 invoices, 111 find at least one fraud (4805 basis points), and the expected number found is 6/11 (681 basis points of the 8 injected frauds). The sample above is one of these samples, so its result is partly luck.
+
+FactorCheck detected 0 of 2 F3 frauds here. In run-2 the factor-side outstanding of retailer-a was 1300000 minor units against 1433500 approved unpaid, so the customer's total stayed within the approved unpaid amount and the aggregate over-advance check (I8) raised no alert, while the dilution of one invoice is only visible against that invoice. The result is included although it is unflattering for D.
 
 ## Where FactorCheck does not do better
 

@@ -198,8 +198,9 @@ fn fr_scn_01_wire_equivocating_operator_is_discarded_and_the_tag_is_unchanged() 
 }
 
 #[test]
-fn fr_scn_01_wire_probe_exhausts_the_quota_and_learns_nothing() {
-    // Scenario 11: 1 100 guessed references against 1 000 evaluations per hour (FR-REG-06).
+fn fr_scn_01_wire_probe_exhausts_the_quota_and_writes_nothing() {
+    // Scenario 11: 1 100 guessed references against 1 000 evaluations per hour (FR-REG-06). No other factor
+    // registered anything here, so there is nothing to learn; recovery is measured in the l6d probe tests.
     let (harness, v) = replay("w06-enumeration-probe");
     let results = harness.probe_results();
     assert_eq!(results.len(), 1, "{results:?}");

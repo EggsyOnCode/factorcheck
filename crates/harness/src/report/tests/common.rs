@@ -1,7 +1,7 @@
 //! Shared helpers: expected values, markdown table parsing.
 
 use crate::report::{Report, StrategyReport};
-use crate::runner::Harness;
+use crate::runner::{Harness, I8Fact, ProbeResult};
 use crate::scenario::Scenario;
 use crate::strategies::{a, b, c};
 use regex::Regex;
@@ -132,13 +132,41 @@ pub fn abc_values(id: &str) -> Vec<Value> {
     ]
 }
 
-/// One replay of the supplementary scenario on the real node, cached for the whole test run.
-pub fn supp_replay() -> &'static Report {
-    static REPLAY: OnceLock<Report> = OnceLock::new();
+/// One replay of the supplementary scenario on the real node: the report, the per-run I8 facts (new API, lane
+/// L6d: `Harness::i8_facts`) and the alert kinds of D, cached for the whole test run.
+pub struct SuppRun {
+    pub report: Report,
+    pub i8: Vec<I8Fact>,
+}
+
+pub fn supp_run() -> &'static SuppRun {
+    static REPLAY: OnceLock<SuppRun> = OnceLock::new();
     REPLAY.get_or_init(|| {
         let scenario = load(SUPP_ID);
         let mut harness = Harness::new(&scenario).expect("world builds");
-        harness.run().expect("the supplementary scenario replays")
+        let report = harness.run().expect("the supplementary scenario replays");
+        SuppRun {
+            report,
+            i8: harness.i8_facts().to_vec(),
+        }
+    })
+}
+
+/// One replay of the supplementary scenario on the real node, cached for the whole test run.
+pub fn supp_replay() -> &'static Report {
+    &supp_run().report
+}
+
+/// The probe of scenario 11 against the real operators, from ONE replay shared by every test of the run.
+pub fn s11_probe() -> &'static ProbeResult {
+    static PROBE: OnceLock<ProbeResult> = OnceLock::new();
+    PROBE.get_or_init(|| {
+        let scenario = load("s11-enumeration-attempt");
+        let mut harness = Harness::new(&scenario).expect("world builds");
+        harness.run().expect("scenario 11 replays");
+        let results = harness.probe_results();
+        assert_eq!(results.len(), 1, "one probe entry");
+        results[0].clone()
     })
 }
 

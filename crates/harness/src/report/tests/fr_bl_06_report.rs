@@ -227,7 +227,7 @@ fn fr_bl_06_the_report_explains_method_and_links_the_decisions() {
     let lower = method.to_lowercase();
     for needle in [
         "written to exercise",
-        "real-world",
+        "real world",
         "identical",
         "deterministic",
         "docs/decisions.md",

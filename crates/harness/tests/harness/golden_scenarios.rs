@@ -493,7 +493,7 @@ fn s11_run() -> &'static S11Run {
 }
 
 #[test]
-fn s11_enumeration_attempt_of_10000_guesses_exhausts_the_quota_and_learns_nothing() {
+fn s11_enumeration_attempt_of_10000_guesses_exhausts_the_quota_and_writes_nothing() {
     let y = yaml_to_json(&golden_yaml("s11-enumeration-attempt"));
     assert_eq!(y["supplier_behavior"][0]["guesses"], 10_000);
     let probe = y["timeline"]
@@ -512,7 +512,9 @@ fn s11_enumeration_attempt_of_10000_guesses_exhausts_the_quota_and_learns_nothin
         run.probes[0].2, 1000,
         "the per-factor quota is 1000 evaluations per hour (FR-REG-06), the rest are refused"
     );
-    // nothing was learned and nothing was written: the log holds only the legitimate registration
+    // nothing was written: the log holds only the legitimate registration. Whether the probe LEARNED anything is
+    // measured by `ProbeResult::recovered` (`s11_d_row_is_the_measured_probe_of_the_operators`); the zeros of
+    // `data_exposed` below describe what the operators and the log are shown, not what the attacker learns.
     assert_eq!(run.tree_size, 1);
     assert_eq!(row(v, 3)["action"], "probe");
     assert_eq!(row(v, 3)["tree_size"], row(v, 2)["tree_size"]);

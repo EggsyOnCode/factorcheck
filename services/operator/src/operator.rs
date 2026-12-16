@@ -14,7 +14,7 @@ use factorcheck_ports::{
     IntentToken, OprfOperator, ParticipantKeys, PortError, SharePublicKey,
 };
 use rand_core::{CryptoRng, RngCore};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Mutex, MutexGuard};
 
 type Evaluation = (EvaluatedElement, DleqProof);
@@ -51,14 +51,13 @@ enum Principal {
     Run([u8; 16]),
 }
 
-struct Remembered {
-    expiry: i64,
-    result: Evaluation,
-}
+type SeenKey = (Principal, [u8; 16], [u8; 32]);
 
 #[derive(Default)]
 struct State {
-    seen: BTreeMap<(Principal, [u8; 16], [u8; 32]), Remembered>,
+    seen: BTreeMap<SeenKey, Evaluation>,
+    /// Expiry-ordered index of `seen`: forgetting costs only the entries that expire (NFR-11).
+    expiries: BTreeSet<(i64, SeenKey)>,
     windows: BTreeMap<[u8; 16], VecDeque<i64>>,
     runs: BTreeMap<[u8; 16], u32>,
     /// Smallest `declared_invoices` of any valid intent seen per run (D-s4-l4e-5).
@@ -79,6 +78,24 @@ pub struct Operator<K, C, A, R> {
     state: Mutex<State>,
     anchor: Option<AnchorSigner>,
     anchor_any_program: bool,
+}
+
+impl State {
+    /// Forgets every request whose intent expired at or before `now`.
+    fn forget_expired(&mut self, now: i64) {
+        while let Some((expiry, key)) = self.expiries.first().copied() {
+            if expiry > now {
+                break;
+            }
+            self.expiries.remove(&(expiry, key));
+            self.seen.remove(&key);
+        }
+    }
+
+    fn remember(&mut self, key: SeenKey, expiry: i64, result: Evaluation) {
+        self.expiries.insert((expiry, key));
+        self.seen.insert(key, result);
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -241,14 +258,14 @@ where
         blinded: &[u8; 32],
         now: i64,
     ) -> Result<Option<Evaluation>, PortError> {
-        state.seen.retain(|_, r| r.expiry > now);
+        state.forget_expired(now);
         let principal = Principal::Factor(factor);
         let mut found = state
             .seen
             .range((principal, nonce, [0u8; 32])..=(principal, nonce, [0xffu8; 32]));
         match found.next() {
             None => Ok(None),
-            Some(((_, _, element), r)) if element == blinded => Ok(Some(r.result)),
+            Some(((_, _, element), r)) if element == blinded => Ok(Some(*r)),
             Some(_) => Err(PortError::IntentRejected),
         }
     }
@@ -337,12 +354,10 @@ where
         let result = self.compute(blinded)?;
         state.windows.entry(factor).or_default().push_back(now);
         *state.evaluations.entry(factor).or_default() += 1;
-        state.seen.insert(
+        state.remember(
             (principal, *intent.nonce.as_bytes(), blinded.0),
-            Remembered {
-                expiry: intent.expiry.millis(),
-                result,
-            },
+            intent.expiry.millis(),
+            result,
         );
         Ok(result)
     }
@@ -389,23 +404,17 @@ where
             *entry = (*entry).min(intent.declared_invoices);
             *entry
         };
-        state.seen.retain(|_, r| r.expiry > now);
+        state.forget_expired(now);
         let key = (principal, *intent.nonce.as_bytes(), blinded.0);
         if let Some(cached) = state.seen.get(&key) {
-            return Ok(cached.result);
+            return Ok(*cached);
         }
         if state.runs.get(&run).copied().unwrap_or(0) >= limit {
             return Err(PortError::RateLimited);
         }
         let result = self.compute(blinded)?;
         *state.runs.entry(run).or_default() += 1;
-        state.seen.insert(
-            key,
-            Remembered {
-                expiry: intent.expiry.millis(),
-                result,
-            },
-        );
+        state.remember(key, intent.expiry.millis(), result);
         Ok(result)
     }
 }

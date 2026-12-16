@@ -307,17 +307,23 @@ pub(super) fn run(
 
     let mut joins: Vec<Vec<Joined>> = Vec::new();
     for customer in &customers {
+        // The customer's invoices by tag, in invoice order, so each purchase finds its invoices by lookup
+        // instead of comparing against every invoice of the customer (NFR-11).
+        let mut by_tag: BTreeMap<&Tag, Vec<&Usable>> = BTreeMap::new();
+        for usable in &customer.invoices {
+            if let Some(tag) = tags.get(&usable.invoice_key) {
+                by_tag.entry(tag).or_default().push(usable);
+            }
+        }
         let mut joined = Vec::new();
         for factor in factors {
             for purchase in &factor.purchases {
-                for usable in &customer.invoices {
-                    if tags.get(&usable.invoice_key) == Some(&purchase.tag) {
-                        joined.push(Joined {
-                            factor: factor.participant,
-                            purchase,
-                            invoice: usable,
-                        });
-                    }
+                for usable in by_tag.get(&purchase.tag).into_iter().flatten() {
+                    joined.push(Joined {
+                        factor: factor.participant,
+                        purchase,
+                        invoice: usable,
+                    });
                 }
             }
         }

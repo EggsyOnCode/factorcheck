@@ -54,9 +54,10 @@ $(TRACE_DIR)/lists:
 determinism:
 	cargo test -p factorcheck-testkit --test nfr_02_determinism_gate -- --nocapture
 
-# Owned by later lanes; fail loudly until then.
+# NFR-11: prints each number next to its budget and 2x limit; exits non-zero when a limit is exceeded.
+# FACTORCHECK_BENCH_SCALE=tiny runs a small smoke version; the default is the full scale.
 bench:
-	@echo "make bench: not implemented before lane L6c (NFR-11)" >&2; exit 1
+	cargo run --release -p factorcheck-bench
 
 certs:
 	bash scripts/certs.sh

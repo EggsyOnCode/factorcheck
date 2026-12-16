@@ -266,7 +266,6 @@ files:
     lane: s4-l4unmatched
   - path: crates/adapters/alertsink/src/lib.rs
     lane: s4-l4unmatched
-
   - path: crates/adapters/src-cxml/src/network.rs
     lane: s4-l4cxml
   - path: crates/adapters/zktls/src/document.rs
@@ -279,3 +278,19 @@ files:
     lane: s6-l6a
   - path: crates/harness/src/strategies/c.rs
     lane: s6-l6a
+  - path: benches/src/lib.rs
+    lane: s6-l6c
+  - path: benches/src/support.rs
+    lane: s6-l6c
+  - path: benches/src/operators.rs
+    lane: s6-l6c
+  - path: benches/src/proving.rs
+    lane: s6-l6c
+  - path: benches/src/log_suite.rs
+    lane: s6-l6c
+  - path: benches/src/threshold_suite.rs
+    lane: s6-l6c
+  - path: benches/src/offer_suite.rs
+    lane: s6-l6c
+  - path: benches/src/recon_suite.rs
+    lane: s6-l6c

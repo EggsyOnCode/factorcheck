@@ -10,4 +10,5 @@ mod fr_reg_06_rate_limit;
 mod fr_reg_06_run_elements;
 mod http_surface;
 mod i5_properties;
+mod nfr_11_replay_cache_scaling;
 mod s10_equivocating_operator;

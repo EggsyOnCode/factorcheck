@@ -1,8 +1,10 @@
 //! Whole-document disclosure over zkTLS for message networks (lane L4cxml; FR-ZK-01 to FR-ZK-03, FR-SRC-06;
 //! D-s4-l4cxml-1 to D-s4-l4cxml-3). //!
 //! The JSON portal route discloses field spans. A cXML network answers with a structured message whose meaning
-//! depends on the whole text, so this route discloses the response body whole, never a part of it, and refuses a
-//! body that holds a credential element.
+//! depends on the whole text, so this route discloses the whole received response as one range from byte 0
+//! (D-s4-l4cxml-14, which amends D-s4-l4cxml-1: a revealed range starting inside the body could begin at a
+//! nested `<cXML` that the supplier planted in an echoed comment, so the verifier checks the HTTP framing from
+//! byte 0 itself). It refuses a header outside a short allowlist and a body that holds a credential element.
 
 use crate::envelope::{decode_inner, Envelope};
 use crate::presentation::{checked_roots, inspect, provider_with};
@@ -35,6 +37,65 @@ pub struct DocumentRequest {
     pub credentials: Vec<(String, String)>,
 }
 
+/// Response header names a cXML network response may carry: none of them can hold a secret (D-s4-l4cxml-14).
+pub const HEADER_ALLOWLIST: [&str; 7] = [
+    "content-type",
+    "content-length",
+    "connection",
+    "date",
+    "server",
+    "cache-control",
+    "last-modified",
+];
+
+/// Whether a header line of `head` (status line excluded) has a name outside the allowlist.
+fn has_foreign_header(head: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(head);
+    text.split("\r\n").skip(1).any(|line| {
+        let name = line.split(':').next().unwrap_or("").to_ascii_lowercase();
+        !line.is_empty() && !HEADER_ALLOWLIST.contains(&name.as_str())
+    })
+}
+
+/// Checks the HTTP framing of the whole received transcript and returns the offset of the body: status line
+/// exactly `HTTP/1.1 200`, head ended by the FIRST empty line, allowlisted header names only, exactly one
+/// `Content-Length` (digits only) equal to the bytes after the head, no content or transfer coding
+/// (D-s4-l4cxml-14).
+fn framed_body_start(received: &[u8]) -> Option<usize> {
+    let head_end = received.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let body_at = head_end + 4;
+    let head = std::str::from_utf8(&received[..head_end]).ok()?;
+    if !status_ok(head) {
+        return None;
+    }
+    let lines = head.split("\r\n").skip(1);
+    let mut length: Option<usize> = None;
+    for line in lines {
+        let (name, value) = line.split_once(':')?;
+        let name = name.to_ascii_lowercase();
+        if !HEADER_ALLOWLIST.contains(&name.as_str()) || name.ends_with(|c: char| c.is_whitespace())
+        {
+            return None;
+        }
+        if name == "content-length" {
+            let value = value.trim_matches(|c| c == ' ' || c == '\t');
+            if length.is_some() || value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            length = Some(value.parse().ok()?);
+        }
+    }
+    (length? == received.len() - body_at).then_some(body_at)
+}
+
+/// The status line is `HTTP/1.1 200` followed by nothing or a space and a reason phrase.
+fn status_ok(head: &str) -> bool {
+    let first = head.split("\r\n").next().unwrap_or("");
+    first
+        .strip_prefix("HTTP/1.1 200")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+}
+
 /// Whether `body` names a credential element anywhere (element, comment, CDATA, attribute), ASCII
 /// case-insensitively (D-s4-l4cxml-2).
 fn names_credential(body: &[u8]) -> bool {
@@ -59,6 +120,11 @@ impl crate::Prover {
         };
         self.run(&target, |received| {
             let body_at = response_body(received)?;
+            if has_foreign_header(&received[..body_at]) {
+                return Err(SourceError::RejectedField {
+                    field: "header".to_string(),
+                });
+            }
             let body = &received[body_at..];
             if body.is_empty() {
                 return Err(SourceError::Malformed);
@@ -68,7 +134,7 @@ impl crate::Prover {
                     field: "credential".to_string(),
                 });
             }
-            let ranges = std::iter::once(body_at..received.len()).collect();
+            let ranges = std::iter::once(0..received.len()).collect();
             Ok(Disclosure {
                 spans: Vec::new(),
                 ranges,
@@ -89,7 +155,7 @@ pub struct VerifiedDocument {
 }
 
 /// Verifier of document presentations (FR-ZK-03): notary signature, server name, certificate chain to the
-/// verifier's own roots, freshness, and the disclosure layout of D-s4-l4cxml-1.
+/// verifier's own roots, freshness, and the disclosure layout of D-s4-l4cxml-14.
 pub struct DocumentVerifier {
     roots: RootCertStore,
 }
@@ -214,13 +280,14 @@ impl DocumentVerifier {
         let [range] = ranges.as_slice() else {
             return Err(VerifyError::FieldsMismatch);
         };
-        if range.end != total || range.start == 0 || range.start >= range.end {
+        if range.start != 0 || range.end != total || total == 0 {
             return Err(VerifyError::FieldsMismatch);
         }
         let received = transcript
             .received_unsafe(total)
             .map_err(|_| VerifyError::MalformedProof)?;
-        let body = received[range.clone()].to_vec();
+        let body_at = framed_body_start(&received).ok_or(VerifyError::FieldsMismatch)?;
+        let body = received[body_at..].to_vec();
         if names_credential(&body) || !well_formed_cxml(&body) {
             return Err(VerifyError::FieldsMismatch);
         }

@@ -1,8 +1,8 @@
 //! cXML network evidence over zkTLS (lane L4cxml; FR-SRC-06, FR-SRC-03, FR-SRC-04, FR-SRC-02, FR-ZK-01,
 //! FR-ZK-03; D-s4-l4cxml-1 to D-s4-l4cxml-8).
 //!
-//! A supplier proves its authenticated TLS 1.2 session to the cXML network; the response body (a cXML payload) is
-//! disclosed whole. The verifier derives the facts from the PROVEN bytes with the same parser as `CxmlAdapter`.
+//! A supplier proves its authenticated TLS 1.2 session to the cXML network; the whole response (HTTP head and cXML body) is
+//! disclosed from byte 0 (D-s4-l4cxml-14). The verifier derives the facts from the PROVEN bytes with the same parser as `CxmlAdapter`.
 
 use crate::{CxmlAdapter, CxmlConfig};
 use factorcheck_domain::shared::{
@@ -95,7 +95,7 @@ impl CxmlNetworkConfig {
         let file: File = serde_saphyr::from_str(yaml).map_err(|_| SourceError::ConfigInvalid)?;
         if file.kind != "cxml_network"
             || file.tls != "1.2"
-            || file.disclosure != "body"
+            || file.disclosure != "response"
             || file.request.method != "GET"
             || file.paid_status_reported
             || !path_template_ok(&file.request.path)
@@ -211,7 +211,7 @@ impl EvidenceVerifier for CxmlPresentationVerifier {
             .expected_host
             .as_deref()
             .ok_or(VerifyError::ServerNameMismatch)?;
-        // Notary signature, host, chain, freshness and the whole-body layout (D-s4-l4cxml-1).
+        // Notary signature, host, chain, freshness and the whole-response layout (D-s4-l4cxml-14).
         let document = DocumentVerifier::new(&self.roots_pem).verify(
             &proof.bytes,
             notary_key,

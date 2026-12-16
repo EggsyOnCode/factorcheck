@@ -1,4 +1,4 @@
-# cXML network of the local mock (FR-SRC-06; D-s4-l4cxml-5). The whole response body is disclosed (disclosure: body).
+# cXML network of the local mock (FR-SRC-06; D-s4-l4cxml-5). The whole response is disclosed (disclosure: response).
 # Schema: docs/wire/adapter-yaml.md, kind cxml_network.
 adapter: cxml-network
 kind: cxml_network
@@ -7,6 +7,6 @@ tls: "1.2"
 request:
   method: GET
   path: /documents/{customer_invoice_ref}.xml
-disclosure: body
+disclosure: response
 paid_status_reported: false
 normalization_profile: retailer-a@3

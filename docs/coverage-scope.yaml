@@ -234,3 +234,13 @@ files:
     lane: s4-l4wire
   - path: bin/factorcheck/src/delegates.rs
     lane: s4-l4wire
+  - path: crates/adapters/anchor-evm/src/lib.rs
+    lane: s5-l5a
+  - path: crates/adapters/anchor-evm/src/chain.rs
+    lane: s5-l5a
+  - path: crates/adapters/anchor-evm/src/deployment.rs
+    lane: s5-l5a
+  - path: crates/adapters/anchor-evm/src/digest.rs
+    lane: s5-l5a
+  - path: crates/adapters/anchor-evm/src/sender.rs
+    lane: s5-l5a

@@ -1074,3 +1074,35 @@ Consequences: none.
 ### D-s4-l4wire-11: crates/harness/src/lib.rs not listed in coverage scope  (PROVISIONAL)
 Decision: lib.rs holds only `mod` and `pub use` lines, no instrumented code, so llvm-cov omits it and scripts/coverage-scope.sh fails any listed file missing from the report. It is removed from docs/coverage-scope.yaml; every file with code stays listed (no exclusion of code).
 Consequences: NFR-15.
+
+## D-s5-l5a-1: anchor-evm public API  (PROVISIONAL)
+Decision: `crates/adapters/anchor-evm` exports `EvmAnchor::connect(AnchorEvmConfig) -> Result<EvmAnchor, PortError>` (eager: checks the chain id and that the contract address holds code), `impl Anchor for EvmAnchor` (`Sync`, callable from any thread and from inside a tokio runtime of either flavour; the adapter owns its own runtime or thread), `AnchorEvmConfig { rpc_url, chain_id, contract: [u8;20], sender: SenderKey, receipt_timeout: Duration }`, `anchor_digest(chain_id, &contract, &AnchorProposal) -> [u8;32]`, `SenderKey::{from_hex, from_env, from_file}` (Debug never prints the key) and `Deployment::load(&Path) -> Result<Deployment{chain_id, address: Option<[u8;20]>}, PortError>`. The test author committed a `todo!()` scaffold of these in `src/lib.rs`. `TxRef` is `0x` plus 64 lowercase hex digits of the transaction hash.
+Consequences: FR-ANC-04.
+
+## D-s5-l5a-2: anchor-evm error mapping  (PROVISIONAL)
+Decision (PortError carries no text, so the code is the signal): wrong chain id `InvalidArgument`; no contract code at the address `NotFound`; RPC unreachable `Unavailable`; receipt wait exceeded `Timeout`; contract `BadNonce` `Conflict`; `SizeNotIncreasing` `InvalidArgument`; `TooFewSignatures`, `UnknownSigner`, `SignersNotAscending`, `BadSignature` `Integrity`. Rejected publications leave chain state unchanged.
+Consequences: FR-ANC-04.
+
+## D-s5-l5a-3: publish after an RPC or receipt timeout  (PROVISIONAL)
+Decision: `publish` returns only after the transaction is mined and successful. If the receipt does not arrive within `receipt_timeout` it returns `Timeout` (the transaction may still be mined). Retrying the same `SignedAnchor` is safe: if the chain already holds exactly that anchor as the latest of the program (epoch, size, root, nonce equal), `publish` sends nothing and returns `Ok(TxRef)` of the recording transaction found from the `AnchorPublished` log. Any other anchor with a used nonce stays `Conflict`, so a replay of an older anchor is rejected and only the identical latest anchor is idempotent. `latest` recovers the signatures from the calldata of that transaction (the contract stores no signatures).
+Consequences: FR-ANC-04, I6.
+
+## D-s5-l5a-4: deployment files  (PROVISIONAL)
+Decision: `contracts/deployments/anvil.json` and `base-sepolia.json`, each `{"network","chain_id","contract":"LogAnchor","address"}`. Anvil: chain 31337, address `0x5FbDB2315678afecb367f032d93F642f64180aa3` (first contract of Anvil account 0 on the fixed mnemonic, reproduced by `contracts/script/DeployLogAnchor.s.sol`). Base Sepolia: chain 84532, `address: null` until the user-run broadcast (D-17). No other files, no key material.
+Consequences: FR-ANC-04.
+
+## D-s5-l5a-5: sender key configuration  (PROVISIONAL)
+Decision: the sender key (gas only, never an operator key) is read by `SenderKey::from_env(var)` or `from_file(path)`; missing variable or file is `NotFound`, malformed hex or wrong length `InvalidArgument`. Tests use the public Anvil development keys only (marked as such in `tests/fr_anc_04/common.rs`); production source embeds no key.
+Consequences: FR-ANC-04, NFR-05.
+
+## D-s5-l5a-6: ABI file tied to the source  (PROVISIONAL)
+Decision: the ABI is checked in as `crates/adapters/anchor-evm/abi/LogAnchor.json` (output of `forge inspect LogAnchor abi --json`); alloy `sol!` generates the bindings from that file; a test fails when it differs (order-insensitive) from a fresh forge build. alloy is added with `default-features = false` and only the features needed.
+Consequences: FR-ANC-04, D-41.
+
+## D-s5-l5a-7: implementation choices of the anchor-evm adapter  (PROVISIONAL)
+Decision: (1) The adapter owns a one-worker tokio runtime; each call is spawned onto it and the caller blocks on a std channel, so it works from plain threads and inside `current_thread` and `multi_thread` runtimes. (2) Nonce management reads the pending transaction count on every send (alloy `SimpleNonceManager`) and send steps are serialised by a lock, because the caching manager strands later transactions after a reverted estimate. (3) An in-flight map keyed by (program, epoch, size, root, nonce) lets an immediate retry await the original transaction rather than resend; it is a cache only, the chain is the source of truth. (4) `latest` and the idempotency check find the `AnchorPublished` log with `eth_getLogs` from block 0 and recover signatures from the transaction calldata; a transaction that is not a direct `publish` call to the contract is `Integrity`. A public RPC that limits the log range would need a start block in the deployment file (not needed on Anvil; open for Base Sepolia). (5) A transaction mined with status 0 maps to `Conflict`; an unrecognised RPC error maps to `Unavailable`; plain RPC calls time out after 30 s with `Timeout`. (6) alloy features: provider-http, signer-local, sol-types, json-abi, json, network, rpc-types-eth, reqwest (plain; TLS via D-s5-l5a-8).
+Consequences: FR-ANC-04, D-41.
+
+## D-s5-l5a-8: cargo-deny advisory RUSTSEC-2024-0436 and TLS provider  (PROVISIONAL)
+Decision: (1) `paste` 1.0.15 (unmaintained notice, no vulnerability) arrives through alloy `sol!` (syn-solidity). It is a proc-macro helper that runs at compile time only (evidence: `cargo tree -i paste` ends in `syn-solidity` -> `alloy-sol-macro-expander` -> `alloy-sol-macro`, all compile-time), so the notice is ignored in `deny.toml` with that reason. (2) alloy's `reqwest-rustls-tls` feature pulls rustls with aws-lc-rs next to the ring that the TLSNotary tree enables, and rustls then cannot pick a process default (the mock-portal TLS tests failed). The adapter therefore depends on reqwest with `rustls-no-provider`, keeping ring as the single provider (installed by `EvmAnchor::connect` unless the process already has a default); https RPC endpoints (Base Sepolia) use it.
+Consequences: FR-ANC-04, NFR-15, D-41.

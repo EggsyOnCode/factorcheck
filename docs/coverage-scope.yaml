@@ -271,3 +271,11 @@ files:
     lane: s4-l4cxml
   - path: crates/adapters/zktls/src/document.rs
     lane: s4-l4cxml
+  - path: crates/harness/src/strategies/mod.rs
+    lane: s6-l6a
+  - path: crates/harness/src/strategies/a.rs
+    lane: s6-l6a
+  - path: crates/harness/src/strategies/b.rs
+    lane: s6-l6a
+  - path: crates/harness/src/strategies/c.rs
+    lane: s6-l6a

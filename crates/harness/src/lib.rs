@@ -11,6 +11,7 @@ pub mod recorder;
 pub mod report;
 pub mod runner;
 pub mod scenario;
+pub mod strategies;
 mod support;
 mod world;
 

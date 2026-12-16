@@ -19,6 +19,25 @@ use factorcheck_ports::{
 use std::collections::BTreeMap;
 
 /// The rejection reason stored for a failed verification; attestation errors cannot occur for evidence.
+/// What identifies one ingest request for idempotency (NFR-07, FR-API-03, D-s4-l4tight-1): actor, program and,
+/// in order, each record's source id, source type, method and fact. Not the capture time, the proof reference
+/// or the raw bytes, so a re-pull of the same facts with fresh proofs is the same request.
+fn ingest_identity(cmd: &IngestSourceRecords) -> impl std::fmt::Debug + '_ {
+    let records: Vec<_> = cmd
+        .records
+        .iter()
+        .map(|r| {
+            (
+                &r.evidence.source_id,
+                &r.evidence.source_type,
+                &r.evidence.method,
+                &r.fact,
+            )
+        })
+        .collect();
+    (cmd.actor, cmd.program_id, records)
+}
+
 fn rejection_of(error: VerifyError) -> EvidenceRejection {
     match error {
         VerifyError::NotarySignatureInvalid => EvidenceRejection::NotarySignatureInvalid,
@@ -82,7 +101,7 @@ impl<U: UnitOfWork> App<U> {
             program: None,
             batch: true,
         };
-        let hash = request_hash("ingest", &(cmd.actor, cmd.program_id, cmd.records.len()));
+        let hash = request_hash("ingest", &ingest_identity(&cmd));
         self.command(
             &spec,
             &cmd.actor,

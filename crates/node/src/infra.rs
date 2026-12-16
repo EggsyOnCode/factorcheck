@@ -1,17 +1,19 @@
 //! The driven ports the composition provides itself: the shared store, the key lookup over it, the nonce
 //! cache, the Prometheus metrics, the proof store, the unconfigured anchor and the clock handle.
 
-use factorcheck_domain::events::EventPayload;
+use factorcheck_domain::program::Program;
 use factorcheck_domain::shared::{
     Ed25519PublicKey, FactorPseudonym, HexBytes, Instant, Nonce, ParticipantId, ProgramId, ProofRef,
 };
 use factorcheck_http::MetricsExposition;
 use factorcheck_memstore::MemStore;
 use factorcheck_ports::{
-    Anchor, AppError, Clock, Metric, MetricKind, MetricsSink, NonceCache, ParticipantKeys,
-    PortError, ProofStore, SignedAnchor, Tx, TxRef, UnitOfWork,
+    AlertLog, Anchor, AppError, Clock, EventStore, EvidenceRepo, IdempotencyStore, InvoiceRepo,
+    Metric, MetricKind, MetricsSink, NonceCache, Outbox, ParticipantKeys, ParticipantRepo,
+    PortError, ProgramRepo, ProofStore, PurchaseRepo, RunRepo, SignedAnchor, Tx, TxRef, UnitOfWork,
 };
 use sha2::{Digest, Sha256};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -29,60 +31,112 @@ impl Clock for ClockRef {
     }
 }
 
-/// One in-memory store shared by the application and the key lookup of the operators.
+/// One in-memory store shared by the application and the key lookup of the operators. It remembers every
+/// program the application saved, so the operators can look a pseudonym up by program membership (FR-REG-06).
 #[derive(Clone)]
-pub(crate) struct SharedStore(pub(crate) Arc<MemStore>);
+pub(crate) struct SharedStore {
+    store: Arc<MemStore>,
+    programs: Arc<Mutex<BTreeSet<ProgramId>>>,
+}
 
-impl UnitOfWork for SharedStore {
-    fn run<T>(&self, f: impl FnOnce(&mut dyn Tx) -> Result<T, AppError>) -> Result<T, AppError> {
-        self.0.run(f)
+impl SharedStore {
+    pub(crate) fn new(store: MemStore) -> SharedStore {
+        SharedStore {
+            store: Arc::new(store),
+            programs: Arc::new(Mutex::new(BTreeSet::new())),
+        }
+    }
+
+    fn known_programs(&self) -> Vec<ProgramId> {
+        locked(&self.programs).iter().copied().collect()
     }
 }
 
-/// How many stored events one scan reads.
-const SCAN_BATCH: usize = 256;
+/// A transaction that notes the programs it saves.
+struct Recording<'a> {
+    inner: RefCell<&'a mut dyn Tx>,
+    saved: Vec<ProgramId>,
+}
+
+impl ProgramRepo for Recording<'_> {
+    fn load(&self, id: &ProgramId) -> Result<Option<Program>, PortError> {
+        self.inner.borrow_mut().programs().load(id)
+    }
+    fn save(&mut self, program: &Program, expected_version: u64) -> Result<(), PortError> {
+        self.inner
+            .get_mut()
+            .programs()
+            .save(program, expected_version)?;
+        self.saved.push(*program.id());
+        Ok(())
+    }
+}
+
+impl Tx for Recording<'_> {
+    fn invoices(&mut self) -> &mut dyn InvoiceRepo {
+        self.inner.get_mut().invoices()
+    }
+    fn evidence(&mut self) -> &mut dyn EvidenceRepo {
+        self.inner.get_mut().evidence()
+    }
+    fn purchases(&mut self) -> &mut dyn PurchaseRepo {
+        self.inner.get_mut().purchases()
+    }
+    fn runs(&mut self) -> &mut dyn RunRepo {
+        self.inner.get_mut().runs()
+    }
+    fn programs(&mut self) -> &mut dyn ProgramRepo {
+        self
+    }
+    fn participants(&mut self) -> &mut dyn ParticipantRepo {
+        self.inner.get_mut().participants()
+    }
+    fn alerts(&mut self) -> &mut dyn AlertLog {
+        self.inner.get_mut().alerts()
+    }
+    fn events(&mut self) -> &mut dyn EventStore {
+        self.inner.get_mut().events()
+    }
+    fn outbox(&mut self) -> &mut dyn Outbox {
+        self.inner.get_mut().outbox()
+    }
+    fn idempotency(&mut self) -> &mut dyn IdempotencyStore {
+        self.inner.get_mut().idempotency()
+    }
+}
+
+impl UnitOfWork for SharedStore {
+    fn run<T>(&self, f: impl FnOnce(&mut dyn Tx) -> Result<T, AppError>) -> Result<T, AppError> {
+        let mut saved = Vec::new();
+        let out = self.store.run(|tx| {
+            let mut recording = Recording {
+                inner: RefCell::new(tx),
+                saved: Vec::new(),
+            };
+            let out = f(&mut recording);
+            saved = recording.saved;
+            out
+        })?;
+        locked(&self.programs).extend(saved);
+        Ok(out)
+    }
+}
 
 /// Public keys of the participants and factor pseudonyms the application stores (NFR-09, FR-REG-05). The
-/// operators know no program, so a pseudonym is looked up in every program that has an offer (the pseudonym is
-/// derived per program, so it is unique).
+/// operators know no program, so a pseudonym is looked up in every program the application saved (the
+/// pseudonym is derived per program, so it is unique): program membership decides, not an offer (FR-REG-06).
 #[derive(Clone)]
 pub(crate) struct StoredKeys {
     store: SharedStore,
-    /// Next event sequence to scan and the programs found so far.
-    programs: Arc<Mutex<(u64, BTreeSet<ProgramId>)>>,
 }
 
 impl StoredKeys {
     pub(crate) fn new(store: SharedStore) -> StoredKeys {
-        StoredKeys {
-            store,
-            programs: Arc::new(Mutex::new((0, BTreeSet::new()))),
-        }
+        StoredKeys { store }
     }
 
-    /// Reads the events stored since the last call and returns every program with an offer.
-    fn known_programs(&self) -> Result<Vec<ProgramId>, PortError> {
-        let mut state = locked(&self.programs);
-        loop {
-            let from = state.0;
-            let batch = self
-                .store
-                .run(|tx| Ok(tx.events().scan(from, SCAN_BATCH)?))
-                .map_err(|_| PortError::Internal)?;
-            let Some(last) = batch.last().map(|(seq, _)| *seq) else {
-                break;
-            };
-            for (_, event) in &batch {
-                if let EventPayload::OfferSubmitted(offer) = event.payload() {
-                    state.1.insert(offer.program_id);
-                }
-            }
-            state.0 = last + 1;
-            if batch.len() < SCAN_BATCH {
-                break;
-            }
-        }
-        Ok(state.1.iter().copied().collect())
+    fn known_programs(&self) -> Vec<ProgramId> {
+        self.store.known_programs()
     }
 
     fn member_key(
@@ -123,7 +177,7 @@ impl ParticipantKeys for StoredKeys {
         if let Some(key) = self.member_key(program, factor)? {
             return Ok(Some(key));
         }
-        for known in self.known_programs()? {
+        for known in self.known_programs() {
             if let Some(key) = self.member_key(&known, factor)? {
                 return Ok(Some(key));
             }

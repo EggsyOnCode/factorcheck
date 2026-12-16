@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 factorcheck-app = { path = "../../crates/app" }
+factorcheck-bench = { path = "../../benches" }
 factorcheck-cli = { path = "../../crates/adapters/cli" }
 factorcheck-clock = { path = "../../crates/adapters/clock" }
 factorcheck-domain = { path = "../../crates/domain" }

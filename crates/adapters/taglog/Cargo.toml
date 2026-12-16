@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 factorcheck-domain = { path = "../../domain" }
 factorcheck-ports = { path = "../../ports" }
+sha2 = "0.10"
 
 [dev-dependencies]
 ed25519-dalek = "2"
-sha2 = "0.10"

@@ -279,3 +279,20 @@ files:
     lane: s6-l6a
   - path: crates/harness/src/strategies/c.rs
     lane: s6-l6a
+
+  - path: benches/src/lib.rs
+    lane: s6-l6c
+  - path: benches/src/support.rs
+    lane: s6-l6c
+  - path: benches/src/operators.rs
+    lane: s6-l6c
+  - path: benches/src/proving.rs
+    lane: s6-l6c
+  - path: benches/src/log_suite.rs
+    lane: s6-l6c
+  - path: benches/src/threshold_suite.rs
+    lane: s6-l6c
+  - path: benches/src/offer_suite.rs
+    lane: s6-l6c
+  - path: benches/src/recon_suite.rs
+    lane: s6-l6c

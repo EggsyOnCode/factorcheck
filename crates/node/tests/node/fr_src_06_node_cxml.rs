@@ -320,7 +320,11 @@ fn fr_src_06_node_cxml_a_proven_and_an_unproven_copy_of_one_message_never_mix_up
     }
     let r = offer(&fx, &weak);
     assert_eq!(r.status, 422, "{}", r.text());
-    assert_eq!(r.code(), "financing.amount_mismatch", "D-s4-l4cxml-6, D-s2-l2a-3");
+    assert_eq!(
+        r.code(),
+        "financing.amount_mismatch",
+        "D-s4-l4cxml-6, D-s2-l2a-3"
+    );
     let strong = ids_of(&ingest(&fx, &proven_records(&fx)));
     assert_eq!(offer(&fx, &strong).status, 201);
 }

@@ -18,6 +18,7 @@ mod fr_reg_05_node;
 mod fr_reg_09_node_anchor;
 mod fr_reg_09_node_anchor_config;
 mod fr_reg_09_node_cosign_http;
+mod fr_reg_09_node_recovery;
 mod fr_src_02_node_source_type;
 mod fr_zk_03_node_facts;
 mod fr_zk_03_node_verify;

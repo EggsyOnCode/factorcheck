@@ -48,8 +48,9 @@ fn fr_reg_09_cosign_identical_proposal_is_answered_again_with_the_same_signature
     let log = SwapLog::new(1, 4);
     let op = operator_over(&log, &state_path("idem"));
     let root = log.root(4);
-    let first = assert_signed(&propose(&op, &log, 4, 1), 4, &root, 1);
-    let second = assert_signed(&propose(&op, &log, 4, 1), 4, &root, 1);
+    let first = assert_signed(&propose_unpublished(&op, &log, 4, 1), 4, &root, 1);
+    // the repeat is not published: once the chain holds nonce 1 a repeat is refused (D-s5-l5c-1)
+    let second = assert_signed(&propose_unpublished(&op, &log, 4, 1), 4, &root, 1);
     assert_eq!(first, second);
 }
 
@@ -233,16 +234,18 @@ fn fr_reg_09_cosign_an_operator_without_an_anchor_signer_is_unavailable() {
 }
 
 #[test]
-fn fr_reg_09_cosign_concurrent_proposals_for_one_nonce_sign_exactly_one_root() {
+fn fr_reg_09_cosign_concurrent_proposals_for_one_nonce_sign_roots_of_one_history() {
+    // D-s5-l5c-1 replaces "exactly one root per nonce": several growing roots of one history may be signed for
+    // a nonce the chain has not used, in any order that never goes backwards; nothing else is.
     let log = SwapLog::new(1, 12);
     let op = operator_over(&log, &state_path("race"));
     let sizes: Vec<u64> = (3..=12).collect();
-    let answers: Vec<u16> = std::thread::scope(|s| {
+    let answers: Vec<(u64, u16)> = std::thread::scope(|s| {
         let handles: Vec<_> = sizes
             .iter()
             .map(|&size| {
                 let (op, log) = (&op, &log);
-                s.spawn(move || propose(op, log, size, 1).status)
+                s.spawn(move || (size, propose_unpublished(op, log, size, 1).status))
             })
             .collect();
         handles
@@ -250,10 +253,25 @@ fn fr_reg_09_cosign_concurrent_proposals_for_one_nonce_sign_exactly_one_root() {
             .map(|h| h.join().expect("thread"))
             .collect()
     });
-    assert_eq!(
-        answers.iter().filter(|&&s| s == 200).count(),
-        1,
+    assert!(
+        answers.iter().all(|a| a.1 == 200 || a.1 == 409),
         "{answers:?}"
     );
-    assert!(answers.iter().all(|&s| s == 200 || s == 409), "{answers:?}");
+    assert!(answers.iter().any(|a| a.1 == 200), "{answers:?}");
+    // the answers were serialized: nothing smaller than the largest signed size can be signed afterwards
+    let largest = answers
+        .iter()
+        .filter(|a| a.1 == 200)
+        .map(|a| a.0)
+        .max()
+        .expect("one");
+    for size in 3..largest {
+        assert_refused(&propose_unpublished(&op, &log, size, 1));
+    }
+    assert_signed(
+        &propose_unpublished(&op, &log, largest, 1),
+        largest,
+        &log.root(largest),
+        1,
+    );
 }

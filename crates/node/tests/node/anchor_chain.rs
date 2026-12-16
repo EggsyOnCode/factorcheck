@@ -40,6 +40,10 @@ pub const OPERATOR_ADDRESSES: [[u8; 20]; 3] = [
 ];
 const DEPLOYER: &str = "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720";
 pub const CHAIN_ID: u64 = 31337;
+/// Anvil account 0, the gas payer (`SENDER_KEY`).
+pub const SENDER_ADDRESS: &str = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+/// 10 000 ETH, the Anvil default balance.
+pub const FUNDED: &str = "0x21e19e0c9bab2400000";
 
 fn hex_decode(s: &str) -> Vec<u8> {
     let s = s.strip_prefix("0x").unwrap_or(s);
@@ -169,6 +173,12 @@ impl Anvil {
         r.as_array().expect("array").len()
     }
 
+    /// Sets the balance of an account (`anvil_setBalance`): with 0 the gas payer cannot publish, while every
+    /// read (the contract's latest anchor, the chain id) keeps working. Fault injection for a failed publish.
+    pub fn set_balance(&self, address: &str, wei_hex: &str) {
+        self.rpc("anvil_setBalance", json!([address, wei_hex]));
+    }
+
     /// Stops the chain (the RPC endpoint stops answering).
     pub fn stop(&mut self) {
         let _ = self.child.kill();
@@ -228,6 +238,8 @@ pub struct Anchored {
     pub fx: Fixture,
     pub chain: Anvil,
     pub contract: [u8; 20],
+    /// `anchor.state_dir`: the operators' state files `operator-N-anchor.state` (N = 1 to 3).
+    pub state_dir: PathBuf,
 }
 
 impl Anchored {
@@ -235,21 +247,41 @@ impl Anchored {
     pub fn start(max_leaves: u64) -> Anchored {
         let chain = Anvil::start();
         let contract = chain.deploy();
+        let state_dir = scratch_dir("anchor-state");
         let mut opts = Opts::new();
         opts.core_extra = format!("  anchor: {{ period_secs: 600, max_leaves: {max_leaves} }}\n");
-        opts.extra = anchor_yaml(
-            &chain.url(),
-            CHAIN_ID,
-            &contract,
-            &scratch_dir("anchor-state"),
-        );
+        opts.extra = anchor_yaml(&chain.url(), CHAIN_ID, &contract, &state_dir);
         let mut fx = Fixture::try_start(&opts).expect("node starts against the chain");
         fx.bootstrap();
         Anchored {
             fx,
             chain,
             contract,
+            state_dir,
         }
+    }
+
+    /// The state file of operator `index` (1 to 3).
+    pub fn state_file(&self, index: u8) -> PathBuf {
+        self.state_dir
+            .join(format!("operator-{index}-anchor.state"))
+    }
+
+    /// A second leaf for the program (the first is `register_leaf`): the second factor registers a tag of its own
+    /// through the HTTP API (the HTTP flow of the node derives one tag per invoice, D-s5-l5b-5, so a tag the
+    /// registry has not seen is registered directly). The log has two leaves afterwards.
+    pub fn add_leaf(&self) {
+        use factorcheck_domain::shared::{KeyEpoch, Tag};
+        let p = self.fx.offered(&self.fx.f2);
+        let (r, token) = self.fx.open_intent(&self.fx.f2, &p);
+        assert_eq!(r.status, 201, "intent {}", r.text());
+        assert!(token.is_some());
+        let tag = Tag::new([0x42; 32], KeyEpoch::new(1));
+        let r = self
+            .fx
+            .register_tag(&self.fx.f2, &p, &tag, &self.fx.key("register-extra-tag"));
+        assert_eq!(r.status, 201, "{}", r.text());
+        assert_eq!(self.fx.log_head().0, 2);
     }
 
     /// One factor registers the invoice through the operators: the log has one leaf.

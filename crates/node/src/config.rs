@@ -5,6 +5,7 @@ use factorcheck_config::Config;
 use serde::Deserialize;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
 
 /// Where the operators' key shares come from.
 #[derive(Clone, PartialEq, Eq)]
@@ -24,6 +25,19 @@ pub(crate) struct SourceConfig {
     pub credentials_env: String,
 }
 
+/// The on-chain anchoring section (`anchor:`, FR-REG-09). Keys are held zeroized and never printed.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct AnchorConfig {
+    pub rpc_url: String,
+    pub chain_id: u64,
+    pub contract: [u8; 20],
+    pub sender_key: Zeroizing<[u8; 32]>,
+    pub state_dir: PathBuf,
+    pub receipt_timeout_secs: u64,
+    /// Anchor keys of operators 1, 2 and 3.
+    pub operator_keys: [Zeroizing<[u8; 32]>; 3],
+}
+
 /// The parsed and validated node configuration. Unknown keys are rejected at every level; paths are kept as
 /// written and resolved against `NodeRuntime::base_dir` by `Node::start`. `Debug` never prints key material.
 #[derive(Clone, PartialEq, Eq)]
@@ -41,6 +55,7 @@ pub struct NodeConfig {
     pub(crate) shares: ShareSource,
     signers_file: Option<PathBuf>,
     pub(crate) tick_millis: u64,
+    pub(crate) anchor: Option<AnchorConfig>,
 }
 
 impl std::fmt::Debug for NodeConfig {
@@ -64,6 +79,7 @@ struct Raw {
     signers_file: Option<String>,
     #[serde(default)]
     scheduler: RawScheduler,
+    anchor: Option<RawAnchor>,
 }
 
 #[derive(Deserialize)]
@@ -103,6 +119,25 @@ struct RawDealer {
 struct RawShare {
     index: u8,
     share: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAnchor {
+    rpc_url: String,
+    chain_id: u64,
+    contract: String,
+    sender_key: String,
+    state_dir: String,
+    receipt_timeout_secs: Option<u64>,
+    operators: Vec<RawAnchorOperator>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAnchorOperator {
+    index: u8,
+    key: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -171,12 +206,98 @@ fn shares_of(raw: &RawOperators) -> Result<ShareSource, NodeError> {
     }
 }
 
+/// `0x`-prefixed or bare hexadecimal of exactly `N` bytes; the error names the key, never the value.
+fn hex_n<const N: usize>(key: &str, text: &str) -> Result<[u8; N], NodeError> {
+    let digits = text.trim();
+    let digits = digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+        .unwrap_or(digits)
+        .as_bytes();
+    if digits.len() != 2 * N {
+        return Err(invalid(key, "has the wrong length"));
+    }
+    let nibble = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    };
+    let mut out = [0u8; N];
+    for (byte, pair) in out.iter_mut().zip(digits.chunks_exact(2)) {
+        match (nibble(pair[0]), nibble(pair[1])) {
+            (Some(hi), Some(lo)) => *byte = hi << 4 | lo,
+            _ => return Err(invalid(key, "must be hexadecimal")),
+        }
+    }
+    Ok(out)
+}
+
+/// Validates the `anchor:` section: every key required, three distinct operator keys, a sender key that is
+/// none of them, and no operator key equal to a key share (separate keys, D-09).
+fn anchor_of(raw: RawAnchor, shares: &ShareSource) -> Result<AnchorConfig, NodeError> {
+    if !(raw.rpc_url.starts_with("http://") || raw.rpc_url.starts_with("https://")) {
+        return Err(invalid("anchor.rpc_url", "must be an http or https URL"));
+    }
+    if raw.chain_id == 0 {
+        return Err(invalid("anchor.chain_id", "must be positive"));
+    }
+    let timeout = raw.receipt_timeout_secs.unwrap_or(120);
+    if timeout == 0 {
+        return Err(invalid("anchor.receipt_timeout_secs", "must be positive"));
+    }
+    let indices: Vec<u8> = raw.operators.iter().map(|o| o.index).collect();
+    if indices != [1, 2, 3] {
+        return Err(invalid(
+            "anchor.operators",
+            "exactly three keys with index 1, 2 and 3 are required",
+        ));
+    }
+    let mut keys = [[0u8; 32]; 3];
+    for (slot, operator) in keys.iter_mut().zip(&raw.operators) {
+        *slot = hex_n::<32>("anchor.operators.key", &operator.key)?;
+    }
+    let sender = Zeroizing::new(hex_n::<32>("anchor.sender_key", &raw.sender_key)?);
+    let distinct = keys[0] != keys[1] && keys[0] != keys[2] && keys[1] != keys[2];
+    if !distinct {
+        return Err(invalid(
+            "anchor.operators.key",
+            "the three keys must differ",
+        ));
+    }
+    if keys.contains(&sender) {
+        return Err(invalid(
+            "anchor.sender_key",
+            "must not be an operator anchor key",
+        ));
+    }
+    if let ShareSource::Shares(list) = shares {
+        if list.iter().any(|share| keys.contains(share)) {
+            return Err(invalid(
+                "anchor.operators.key",
+                "an anchor key must not be a key share",
+            ));
+        }
+    }
+    Ok(AnchorConfig {
+        contract: hex_n::<20>("anchor.contract", &raw.contract)?,
+        rpc_url: raw.rpc_url,
+        chain_id: raw.chain_id,
+        sender_key: sender,
+        state_dir: PathBuf::from(raw.state_dir),
+        receipt_timeout_secs: timeout,
+        operator_keys: keys.map(Zeroizing::new),
+    })
+}
+
 impl NodeConfig {
     /// Parses and validates a node configuration (schema in D-s4-l4node-2). Does not touch the file system:
     /// referenced files are read by `Node::start`.
     pub fn from_yaml_str(text: &str) -> Result<NodeConfig, NodeError> {
-        let raw: Raw =
-            serde_saphyr::from_str(text).map_err(|e| NodeError::Config(e.to_string()))?;
+        // Only the first line of a parse error: the rest is a snippet of the source, which may hold keys.
+        let raw: Raw = serde_saphyr::from_str(text).map_err(|e| {
+            NodeError::Config(e.to_string().lines().next().unwrap_or_default().to_string())
+        })?;
         raw.core
             .validate()
             .map_err(|e| NodeError::Config(e.to_string()))?;
@@ -212,8 +333,11 @@ impl NodeConfig {
                 "required when sources are configured",
             ));
         }
+        let shares = shares_of(&raw.operators)?;
+        let anchor = raw.anchor.map(|a| anchor_of(a, &shares)).transpose()?;
         Ok(NodeConfig {
-            shares: shares_of(&raw.operators)?,
+            anchor,
+            shares,
             epoch: raw.operators.epoch,
             core: raw.core,
             listen_text,

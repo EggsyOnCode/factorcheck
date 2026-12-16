@@ -269,6 +269,10 @@ fn label_text(labels: &Labels, extra: Option<(&str, &str)>) -> String {
     }
 }
 
+/// Unlabelled series that read 0 before their first update, so an alert on the anchor lag or the published
+/// anchors never meets a missing series (FR-REG-09).
+const ALWAYS_PRESENT: [Metric; 2] = [Metric::AnchorsPublished, Metric::AnchorLagSeconds];
+
 impl MetricsExposition for PromMetrics {
     fn render(&self) -> String {
         let series = locked(&self.series);
@@ -281,6 +285,11 @@ impl MetricsExposition for PromMetrics {
                 MetricKind::Histogram => "histogram",
             };
             out.push_str(&format!("# TYPE {name} {kind}\n"));
+            let seen = series.counters.keys().any(|(m, _)| m == metric)
+                || series.gauges.keys().any(|(m, _)| m == metric);
+            if !seen && ALWAYS_PRESENT.contains(metric) {
+                out.push_str(&format!("{name} 0\n"));
+            }
             for ((m, labels), value) in &series.counters {
                 if m == metric {
                     out.push_str(&format!("{name}{} {value}\n", label_text(labels, None)));

@@ -2,6 +2,7 @@
 //!
 //! Evaluation and the DLEQ proof come from the `voprf` crate's server with the key share as its key.
 
+use crate::anchor::AnchorSigner;
 use crate::share::KeyShare;
 use ed25519_dalek::{Signature, VerifyingKey};
 use factorcheck_domain::shared::{
@@ -75,6 +76,8 @@ pub struct Operator<K, C, A, R> {
     attestation: A,
     rng: Mutex<R>,
     state: Mutex<State>,
+    anchor: Option<AnchorSigner>,
+    anchor_any_program: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -125,7 +128,43 @@ where
             attestation,
             rng: Mutex::new(rng),
             state: Mutex::new(State::default()),
+            anchor: None,
+            anchor_any_program: false,
         }
+    }
+
+    /// Adds the anchor signer that answers `POST /v1/operator/anchor-sign` (FR-REG-09).
+    pub fn with_anchor_signer(mut self, signer: AnchorSigner) -> Self {
+        self.anchor = Some(signer);
+        self
+    }
+
+    /// Like [`Operator::with_anchor_signer`] for an operator embedded in a node whose log holds several
+    /// programs: the log and the signer's per-program state are the authority, not `OperatorConfig::program`
+    /// (D-s5-l5b-6).
+    pub fn with_anchor_signer_for_all_programs(mut self, signer: AnchorSigner) -> Self {
+        self.anchor = Some(signer);
+        self.anchor_any_program = true;
+        self
+    }
+
+    /// Co-signs an anchor (FR-REG-09): `Unavailable` without a signer, `Integrity` for program or epoch
+    /// other than this operator's, otherwise the rules of [`AnchorSigner::sign`].
+    pub fn anchor_sign(
+        &self,
+        program: &ProgramId,
+        epoch: u32,
+        size: u64,
+        root: &[u8; 32],
+        nonce: u64,
+    ) -> Result<factorcheck_ports::AnchorSignature, PortError> {
+        let signer = self.anchor.as_ref().ok_or(PortError::Unavailable)?;
+        if (!self.anchor_any_program && *program != self.config.program)
+            || epoch != self.epoch.get()
+        {
+            return Err(PortError::Integrity);
+        }
+        signer.sign(program, epoch, size, root, nonce)
     }
 
     /// Accepted evaluations of `factor` inside the sliding window.

@@ -1,7 +1,7 @@
 //! The running node: composition of the application, the operators, the enclave, the verifiers and the
 //! sources, and the HTTP API on top (D-s4-l4node-1 to -8).
 
-use crate::config::{NodeConfig, ShareSource};
+use crate::config::{AnchorConfig, NodeConfig, ShareSource};
 use crate::infra::{
     locked, ClockRef, MemNonces, MemProofs, PromMetrics, SharedStore, StoredKeys,
     UnconfiguredAnchor,
@@ -14,6 +14,7 @@ use crate::verify::{
 use crate::NodeError;
 use ed25519_dalek::SigningKey;
 use factorcheck_alertsink::RecordingSink;
+use factorcheck_anchor_evm::{AnchorEvmConfig, EvmAnchor, SenderKey};
 use factorcheck_app::{App, AppDeps, LogSink, Scheduler};
 use factorcheck_config::Grade;
 use factorcheck_domain::reconciliation::{Alert, RunParams};
@@ -25,16 +26,18 @@ use factorcheck_enclave::{derive_keypair, Engine, EngineConfig, HpkeOpener, Hpke
 use factorcheck_http::{Api, HttpResponse, Server};
 use factorcheck_membus::MemBus;
 use factorcheck_memstore::MemStore;
-use factorcheck_operator::{http::handle, KeyShare, Operator, OperatorConfig};
+use factorcheck_operator::{
+    http::handle, AnchorKey, AnchorSigner, KeyShare, Operator, OperatorConfig,
+};
 use factorcheck_ports::{
-    AppError, AttestationDoc, Clock, EnclaveIntentToken, FetchScope, IntentToken, OperatorIndex,
-    OprfOperator, PortError, ReconciliationEnclave, SealedInput, SharePublicKey, SignedRunOutput,
-    Signer, SourceAdapter, SourceError, SourceRecord, TagLogStore,
+    Anchor, AnchorCoSigner, AppError, AttestationDoc, Clock, EnclaveIntentToken, FetchScope,
+    IntentToken, OperatorIndex, OprfOperator, PortError, ReconciliationEnclave, SealedInput,
+    SharePublicKey, SignedRunOutput, Signer, SourceAdapter, SourceError, SourceRecord, TagLogStore,
 };
 use factorcheck_simenclave::SimEnclave;
 use factorcheck_src_portal::{PortalAdapter, PortalConfig, PortalRuntime};
 use factorcheck_taglog::MemTagLog;
-use factorcheck_voprf_client::{derive_tag, Intent, OperatorEndpoint, TagError};
+use factorcheck_voprf_client::{derive_tag, HttpCoSigner, Intent, OperatorEndpoint, TagError};
 use factorcheck_zktls::PresentationVerifier;
 use rand_core::RngCore;
 use std::collections::BTreeMap;
@@ -45,6 +48,7 @@ use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 /// Everything injected into a node (nothing here is read from the environment by the library, apart from the
 /// variables a source names in its own `credentials_env`).
@@ -70,6 +74,8 @@ pub struct NodeRuntime {
 pub enum AnchorStatus {
     /// No anchor publisher is configured; the node says so at startup and in [`NodeStatus`].
     Unconfigured,
+    /// The `anchor:` section is configured: the three operators co-sign and the log is anchored on chain.
+    Configured,
 }
 
 /// A snapshot of what the node is running.
@@ -112,11 +118,14 @@ pub struct Node {
     sources: BTreeMap<String, Source>,
     client_rng: Mutex<SeededRng>,
     dev_dealer: bool,
+    anchor_configured: bool,
     ticker: Option<Ticker>,
 }
 
 const SIMULATED_NOTICE: &str =
     "NOTICE: the enclave is simulated (test-only attestation); every run output is marked simulated.";
+const ANCHOR_CONFIGURED_NOTICE: &str =
+    "NOTICE: log roots are anchored on chain; each operator co-signs with its own anchor key.";
 const ANCHOR_NOTICE: &str =
     "NOTICE: no anchor publisher is configured; log roots are not anchored on chain until Stage 5.";
 
@@ -280,21 +289,32 @@ fn run_params(config: &NodeConfig) -> Result<RunParams, NodeError> {
     })
 }
 
+/// What distinguishes one operator of the three: its index, its key share and its anchor signer, if any.
+struct OperatorParts {
+    index: u8,
+    share: KeyShare,
+    anchor: Option<AnchorSigner>,
+}
+
 /// One operator service on a loopback port: the real `Operator` behind `factorcheck_operator::http::handle`.
 fn start_operator(
     config: &NodeConfig,
     runtime_seed: &[u8; 32],
-    index: u8,
-    share: KeyShare,
+    parts: OperatorParts,
     keys: StoredKeys,
     clock: &ClockRef,
     attestation: SimulatedOnlyAttestation,
 ) -> Result<Server, NodeError> {
+    let OperatorParts {
+        index,
+        share,
+        anchor,
+    } = parts;
     let mut settings = OperatorConfig::new(ProgramId::from_bytes([0u8; 32]));
     settings.rate_limit_max = config.core().rate_limit.max_requests;
     settings.rate_limit_window_secs = config.core().rate_limit.window_secs;
     settings.intent_expiry_secs = config.core().intent_expiry_secs;
-    let operator = Arc::new(Operator::new(
+    let operator = Operator::new(
         settings,
         KeyEpoch::new(config.epoch),
         share,
@@ -302,7 +322,11 @@ fn start_operator(
         clock.clone(),
         attestation,
         SeededRng::new(runtime_seed, &format!("operator-{index}")),
-    ));
+    );
+    let operator = Arc::new(match anchor {
+        Some(signer) => operator.with_anchor_signer_for_all_programs(signer),
+        None => operator,
+    });
     let handler = Arc::new(move |request: factorcheck_http::HttpRequest| {
         let path = request.target.split('?').next().unwrap_or("");
         let answer = handle(operator.as_ref(), &request.method, path, &request.body);
@@ -319,6 +343,78 @@ fn start_operator(
     });
     Server::start_with(handler, SocketAddr::from(([127, 0, 0, 1], 0)))
         .map_err(|e| NodeError::Io(format!("operator {index}: {}", e.kind())))
+}
+
+/// How long the node waits for one operator's co-signature before treating the operator as unavailable.
+const COSIGN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The chain publisher, the operators' anchor signers over the node's log, and their addresses.
+struct AnchorWiring {
+    publisher: Arc<EvmAnchor>,
+    signers: Vec<AnchorSigner>,
+    addresses: [[u8; 20]; 3],
+}
+
+/// Connects to the chain (refusing to start when it is unreachable or not the configured contract) and opens
+/// each operator's anchor signer with its own persistent state under `anchor.state_dir`. No error message
+/// carries a key.
+fn anchor_wiring(
+    config: &AnchorConfig,
+    base: &Path,
+    tag_log: &Arc<MemTagLog>,
+) -> Result<AnchorWiring, NodeError> {
+    let hex: Zeroizing<String> = Zeroizing::new(
+        config
+            .sender_key
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    );
+    let sender = SenderKey::from_hex(&hex)
+        .map_err(|_| config_error("anchor.sender_key", "not a valid key"))?;
+    let publisher = EvmAnchor::connect(AnchorEvmConfig {
+        rpc_url: config.rpc_url.clone(),
+        chain_id: config.chain_id,
+        contract: config.contract,
+        sender,
+        receipt_timeout: Duration::from_secs(config.receipt_timeout_secs),
+    })
+    .map_err(|e| {
+        NodeError::Config(format!(
+            "anchor: the chain or contract is not usable ({})",
+            e.code()
+        ))
+    })?;
+    let state_dir = resolve(base, &config.state_dir);
+    let mut signers = Vec::new();
+    let mut addresses = [[0u8; 20]; 3];
+    for (i, key) in config.operator_keys.iter().enumerate() {
+        let text: Zeroizing<String> =
+            Zeroizing::new(key.iter().map(|b| format!("{b:02x}")).collect());
+        let key = AnchorKey::from_hex(&text)
+            .map_err(|_| config_error("anchor.operators.key", "not a valid key"))?;
+        let signer = AnchorSigner::open(
+            config.chain_id,
+            config.contract,
+            key,
+            tag_log.clone() as Arc<dyn TagLogStore + Send + Sync>,
+            &state_dir.join(format!("operator-{}-anchor.state", i + 1)),
+        )
+        .map_err(|e| {
+            NodeError::Config(format!(
+                "anchor.state_dir: operator {} state is not usable ({})",
+                i + 1,
+                e.code()
+            ))
+        })?;
+        addresses[i] = signer.address();
+        signers.push(signer);
+    }
+    Ok(AnchorWiring {
+        publisher: Arc::new(publisher),
+        signers,
+        addresses,
+    })
 }
 
 impl Node {
@@ -365,6 +461,15 @@ impl Node {
 
         let store = SharedStore(Arc::new(MemStore::new()));
         let keys = StoredKeys::new(store.clone());
+        let tag_log: Arc<MemTagLog> = Arc::new(MemTagLog::new());
+        let (anchor_chain, anchor_signers) = match &config.anchor {
+            Some(anchor) => {
+                let wiring = anchor_wiring(anchor, &base_dir, &tag_log)?;
+                (Some((wiring.publisher, wiring.addresses)), wiring.signers)
+            }
+            None => (None, Vec::new()),
+        };
+        let mut anchor_signers = anchor_signers.into_iter();
         let mut started = Vec::new();
         let mut shares = shares.into_iter();
         for index in 1..=3u8 {
@@ -372,8 +477,11 @@ impl Node {
             let server = start_operator(
                 &config,
                 &rng_seed,
-                index,
-                share,
+                OperatorParts {
+                    index,
+                    share,
+                    anchor: anchor_signers.next(),
+                },
                 keys.clone(),
                 &clock_ref,
                 attestation()?,
@@ -402,6 +510,8 @@ impl Node {
                 sources,
                 share_keys,
                 dev_dealer,
+                tag_log,
+                anchor_chain,
             },
         ) {
             Ok(parts) => {
@@ -416,7 +526,12 @@ impl Node {
                     // The dealer warning was written while dealing; nothing more to say about it.
                 }
                 let _ = writeln!(warnings, "{SIMULATED_NOTICE}");
-                let _ = writeln!(warnings, "{ANCHOR_NOTICE}");
+                let notice = if config.anchor.is_some() {
+                    ANCHOR_CONFIGURED_NOTICE
+                } else {
+                    ANCHOR_NOTICE
+                };
+                let _ = writeln!(warnings, "{notice}");
                 let _ = warnings.flush();
                 Ok(node)
             }
@@ -469,11 +584,28 @@ impl Node {
         let _ = attestation.set(document);
 
         let sink = RecordingSink::new();
+        let anchor_configured = a.anchor_chain.is_some();
+        let (anchor, cosigners): (
+            Arc<dyn Anchor + Send + Sync>,
+            Vec<Arc<dyn AnchorCoSigner + Send + Sync>>,
+        ) = match a.anchor_chain {
+            Some((publisher, addresses)) => (
+                publisher,
+                a.operator_addrs
+                    .iter()
+                    .zip(addresses)
+                    .map(|(addr, signer)| {
+                        Arc::new(HttpCoSigner::new(*addr, signer, COSIGN_TIMEOUT))
+                            as Arc<dyn AnchorCoSigner + Send + Sync>
+                    })
+                    .collect(),
+            ),
+            None => (Arc::new(UnconfiguredAnchor), Vec::new()),
+        };
         let metrics = Arc::new(PromMetrics::default());
-        let tag_log: Arc<MemTagLog> = Arc::new(MemTagLog::new());
         let deps = AppDeps {
             clock: a.clock.clone(),
-            tag_log: tag_log.clone() as Arc<dyn TagLogStore + Send + Sync>,
+            tag_log: a.tag_log.clone() as Arc<dyn TagLogStore + Send + Sync>,
             signers: a.signers,
             metrics: metrics.clone(),
             logs: a.logs,
@@ -488,15 +620,15 @@ impl Node {
             }),
             alert_sink: Arc::new(sink.clone()),
             publisher: Arc::new(MemBus::new()),
-            anchor: Arc::new(UnconfiguredAnchor),
-            cosigners: Vec::new(),
+            anchor,
+            cosigners,
             profiles: a.profiles,
         };
         let app = Arc::new(App::new(a.store, deps, config.core().clone()));
         let api = Arc::new(Api::new(
             app.clone(),
             Arc::new(a.keys),
-            tag_log,
+            a.tag_log,
             a.clock,
             Arc::new(MemNonces::default()),
             metrics.clone(),
@@ -527,6 +659,7 @@ impl Node {
             sources: a.sources,
             client_rng: SeededRng::new(&a.rng_seed, "client"),
             dev_dealer: a.dev_dealer,
+            anchor_configured,
             ticker,
         })
     }
@@ -643,7 +776,11 @@ impl Node {
                 .count(),
             dev_dealer: self.dev_dealer,
             simulated_enclave: true,
-            anchor: AnchorStatus::Unconfigured,
+            anchor: if self.anchor_configured {
+                AnchorStatus::Configured
+            } else {
+                AnchorStatus::Unconfigured
+            },
         }
     }
 
@@ -676,6 +813,8 @@ struct Assembly {
     sources: BTreeMap<String, Source>,
     share_keys: [SharePublicKey; 3],
     dev_dealer: bool,
+    tag_log: Arc<MemTagLog>,
+    anchor_chain: Option<(Arc<EvmAnchor>, [[u8; 20]; 3])>,
 }
 
 /// The assembled node before the operator servers are attached.
@@ -690,6 +829,7 @@ struct Parts2 {
     sources: BTreeMap<String, Source>,
     client_rng: SeededRng,
     dev_dealer: bool,
+    anchor_configured: bool,
     ticker: Option<Ticker>,
 }
 
@@ -707,6 +847,7 @@ impl Parts2 {
             sources: self.sources,
             client_rng: Mutex::new(self.client_rng),
             dev_dealer: self.dev_dealer,
+            anchor_configured: self.anchor_configured,
             ticker: self.ticker,
         }
     }

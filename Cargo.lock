@@ -2472,6 +2472,7 @@ dependencies = [
  "curve25519-dalek 4.1.3",
  "ed25519-dalek",
  "factorcheck-alertsink",
+ "factorcheck-anchor-evm",
  "factorcheck-app",
  "factorcheck-config",
  "factorcheck-domain",
@@ -2498,7 +2499,9 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "sha2",
+ "sha3 0.10.9",
  "voprf",
+ "zeroize",
 ]
 
 [[package]]
@@ -2531,11 +2534,14 @@ dependencies = [
  "factorcheck-domain",
  "factorcheck-operator",
  "factorcheck-ports",
+ "factorcheck-taglog",
  "factorcheck-voprf-client",
  "factorcheck-voprf-threshold",
+ "k256",
  "proptest",
  "rand_core 0.6.4",
  "serde_json",
+ "sha3 0.10.9",
  "voprf",
  "zeroize",
 ]
@@ -2665,6 +2671,7 @@ dependencies = [
  "factorcheck-voprf-threshold",
  "proptest",
  "rand_core 0.6.4",
+ "serde_json",
  "voprf",
 ]
 

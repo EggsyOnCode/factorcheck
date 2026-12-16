@@ -3,6 +3,7 @@
 //! The business rules live here as testable functions; `main.rs` is a thin HTTP wrapper.
 #![forbid(unsafe_code)]
 
+mod anchor;
 mod operator;
 mod share;
 
@@ -12,5 +13,6 @@ pub mod http;
 #[path = "../dev/mod.rs"]
 pub mod dealer;
 
+pub use anchor::{anchor_digest, AnchorKey, AnchorSigner};
 pub use operator::{Operator, OperatorConfig};
 pub use share::{KeyShare, KeyShareError};

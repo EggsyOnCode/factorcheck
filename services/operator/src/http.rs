@@ -3,8 +3,8 @@
 
 use crate::Operator;
 use factorcheck_domain::shared::{
-    Ed25519PublicKey, Ed25519Signature, FactorPseudonym, Instant, KeyEpoch, Nonce, PurchaseId,
-    RunId,
+    Ed25519PublicKey, Ed25519Signature, FactorPseudonym, Instant, KeyEpoch, Nonce, ProgramId,
+    PurchaseId, RunId,
 };
 use factorcheck_ports::{
     AttestationDoc, AttestationVerifier, BlindedElement, Clock, DleqProof, EnclaveIntentToken,
@@ -129,6 +129,46 @@ fn evaluation(result: Result<(EvaluatedElement, DleqProof), PortError>) -> HttpR
     }
 }
 
+fn unsigned(object: &Value, field: &str) -> Result<u64, PortError> {
+    object
+        .get(field)
+        .and_then(Value::as_u64)
+        .ok_or(PortError::InvalidArgument)
+}
+
+/// `POST /v1/operator/anchor-sign` (`docs/wire/anchor.md`): every refusal is 409 `port.integrity`.
+fn anchor_sign<K, C, A, R>(operator: &Operator<K, C, A, R>, body: &[u8]) -> HttpResponse
+where
+    K: ParticipantKeys,
+    C: Clock,
+    A: AttestationVerifier,
+    R: RngCore + CryptoRng,
+{
+    let parsed = serde_json::from_slice::<Value>(body)
+        .map_err(|_| PortError::InvalidArgument)
+        .and_then(|request| {
+            Ok((
+                ProgramId::from_bytes(bad_arg(hex_array::<32>(text(&request, "program_id")?))?),
+                bad_arg(u32::try_from(unsigned(&request, "epoch")?))?,
+                unsigned(&request, "size")?,
+                bad_arg(hex_array::<32>(text(&request, "root")?))?,
+                unsigned(&request, "nonce")?,
+            ))
+        });
+    let (program, epoch, size, root, nonce) = match parsed {
+        Ok(p) => p,
+        Err(e) => return failure(e),
+    };
+    match operator.anchor_sign(&program, epoch, size, &root, nonce) {
+        Ok(answer) => ok(&json!({
+            "signer": hex(&answer.signer),
+            "signature": hex(&answer.signature),
+        })),
+        Err(PortError::Integrity) => error(409, PortError::Integrity),
+        Err(_) => error(503, PortError::Unavailable),
+    }
+}
+
 /// Routes one request. Malformed bodies are 400; unknown routes 404.
 pub fn handle<K, C, A, R>(
     operator: &Operator<K, C, A, R>,
@@ -185,6 +225,7 @@ where
                 Err(e) => failure(e),
             }
         }
+        ("POST", "/v1/operator/anchor-sign") => anchor_sign(operator, body),
         _ => error(404, PortError::NotFound),
     }
 }

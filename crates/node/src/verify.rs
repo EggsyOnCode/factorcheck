@@ -61,10 +61,19 @@ impl EvidenceVerifier for RoutedVerifier {
         if proof.method != EvidenceMethod::ZkTlsPresentation && !unproven {
             return Err(VerifyError::MalformedProof);
         }
-        let route = self
-            .routes
-            .get(expect.source_id.as_str())
-            .ok_or(VerifyError::ServerNameMismatch)?;
+        let Some(route) = self.routes.get(expect.source_id.as_str()) else {
+            // The supplier's own system has no customer route (FR-SRC-02, D-s4-l4e-6): its record is
+            // Unverified, no fact is taken from it and the domain grades it C. Nothing else passes here.
+            if unproven && expect.source_type == SourceType::SupplierSystem {
+                return Ok(VerifiedFacts {
+                    facts: Vec::new(),
+                    captured_at: expect.now,
+                    method: EvidenceMethod::Unverified,
+                    proof_ref: ProofRef::from_bytes(Sha256::digest(&proof.bytes).into()),
+                });
+            }
+            return Err(VerifyError::ServerNameMismatch);
+        };
         if expect.source_type != route.source_type {
             return Err(VerifyError::ServerNameMismatch);
         }

@@ -7,6 +7,7 @@ mod fr_reg_05_enclave_intents;
 mod fr_reg_05_intents;
 mod fr_reg_06_enclave_quota;
 mod fr_reg_06_rate_limit;
+mod fr_reg_06_run_elements;
 mod http_surface;
 mod i5_properties;
 mod s10_equivocating_operator;

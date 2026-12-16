@@ -1,0 +1,37 @@
+schema_version: 1
+id: s10-equivocating-operator
+title: "Golden 10, equivocating operator"
+description: "Operator 2 answers with a different key; the factor's DLEQ verification fails, that evaluation is discarded and the two honest operators still give the registration tag, so the registration succeeds (I5)."
+customers:
+  - { handle: retailer-a, customer_id: E123456789, profile: "retailer-a@3" }
+program:
+  key_epoch: 1
+  terms:
+    eligible_statuses: [approved, scheduled]
+    min_grade: A
+    advance_rate_bp: 8000
+    concentration_limit_bp: 10000
+    remittance_window_business_days: 5
+    evidence_freshness_secs: 86400
+    roll_forward_tolerance_minor: "0"
+factors:
+  - { handle: factor-a, label: "Factor A" }
+invoices:
+  - handle: inv-1
+    customer: retailer-a
+    customer_ref: "INV-2001"
+    po_no: "PO-2001"
+    supplier_number: "SUP-2001"
+    original_minor: "150000"
+    approved_minor: "150000"
+    status: approved
+    route: portal
+    tls: "1.2"
+supplier_behavior: []
+timeline:
+  - { at: "2026-03-02T10:00:00Z", actor: supplier, action: ingest, id: ing-1, args: { invoice: inv-1, source: portal }, expect: { ok: true } }
+  - { at: "2026-03-02T10:05:00Z", actor: factor-a, action: submit_offer, id: offer-a, args: { invoice: inv-1, factor: factor-a, face_minor: "150000", advance_minor: "120000" }, expect: { ok: true } }
+  - { at: "2026-03-02T10:08:00Z", actor: operator-2, action: operator_fault, args: { operator: 2, fault: equivocate }, expect: { ok: true } }
+  - { at: "2026-03-02T10:10:00Z", actor: factor-a, action: register, id: reg-a, args: { offer: offer-a }, expect: { ok: true } }
+expect:
+  purchase_states: { offer-a: registered }

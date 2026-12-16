@@ -356,6 +356,67 @@ fn fr_scn_03_errored_register_on_a_clean_invoice_is_a_false_positive() {
     assert_eq!(v["timeline"][4]["code"], "registry.duplicate_registration");
 }
 
+/// D-s4-l4e-7 (amends the metric of D-s4-l4d-4): a false positive is a clean invoice that is accused, that is a
+/// fraud-class refusal of it, `financing.amount_mismatch` or `registry.duplicate_registration` (or a
+/// fraud-type alert on it). A refusal the program terms require for another reason is not one.
+#[test]
+fn fr_scn_03_a_refusal_the_program_terms_require_is_not_a_false_positive() {
+    let cases: Vec<(&str, String, usize, &str)> = vec![
+        (
+            "advance above the program rate",
+            scenario_yaml("fp-advance-exceeds-rate"),
+            1,
+            "financing.advance_exceeds_rate",
+        ),
+        (
+            "only grade C evidence of a genuine invoice",
+            scenario_yaml("fp-grade-below-minimum"),
+            1,
+            "financing.grade_below_minimum",
+        ),
+        (
+            "stale evidence at activation",
+            crate::golden::golden_yaml("s13-stale-evidence"),
+            2,
+            "financing.stale_evidence",
+        ),
+    ];
+    for (what, yaml, index, code) in cases {
+        let v = report_value(&run_yaml(&yaml).unwrap_or_else(|e| panic!("{what}: {e:?}")));
+        let d = strategy(&v, "D_factorcheck");
+        assert_eq!(
+            v["timeline"][index]["code"], code,
+            "{what}: the refusal under test"
+        );
+        assert_eq!(d["false_positives"], 0, "{what}");
+        for f in ["F1", "F2", "F3", "F4"] {
+            assert_eq!(d["frauds"][f]["injected"], 0, "{what}");
+        }
+    }
+}
+
+#[test]
+fn fr_scn_03_fraud_class_refusals_of_a_clean_invoice_still_count_as_false_positives() {
+    // amount mismatch (st05) and duplicate registration (st06) are the fraud-class codes; the other
+    // two tests above and these two are the whole classification.
+    for (name, index, code) in [
+        ("st05-bad-money", 7, "financing.amount_mismatch"),
+        (
+            "st06-clean-register-error",
+            4,
+            "registry.duplicate_registration",
+        ),
+    ] {
+        let v = report(name);
+        assert_eq!(v["timeline"][index]["code"], code, "{name}");
+        assert_eq!(
+            strategy(&v, "D_factorcheck")["false_positives"],
+            1,
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn fr_scn_03_errors_on_fraud_subjects_are_not_false_positives() {
     for name in ["st02-double-sale", "st03-inflated-invoice"] {

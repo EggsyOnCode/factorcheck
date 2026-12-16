@@ -1,0 +1,46 @@
+schema_version: 1
+id: s01-single-invoice-settles
+title: "S01 harness check, one invoice settles"
+description: "One genuine invoice, paid by the customer and received by the factor; after the paid evidence is verified the tick settles the purchase and releases its registration."
+customers:
+  - { handle: retailer-a, customer_id: E123456789, profile: "retailer-a@3" }
+program:
+  key_epoch: 1
+  terms:
+    eligible_statuses: [approved, scheduled]
+    min_grade: A
+    advance_rate_bp: 8000
+    concentration_limit_bp: 10000
+    remittance_window_business_days: 5
+    evidence_freshness_secs: 86400
+    roll_forward_tolerance_minor: "0"
+factors:
+  - { handle: factor-a, label: "Factor A" }
+  - { handle: factor-b, label: "Factor B" }
+invoices:
+  - handle: inv-1
+    customer: retailer-a
+    customer_ref: "INV-1101"
+    po_no: "PO-1101"
+    supplier_number: "SUP-1101"
+    original_minor: "125000"
+    approved_minor: "125000"
+    status: approved
+    route: portal
+    tls: "1.2"
+supplier_behavior: []
+timeline:
+  - { at: "2026-03-02T10:00:00Z", actor: supplier, action: ingest, id: ing-1, args: { invoice: inv-1, source: portal }, expect: { ok: true } }
+  - { at: "2026-03-02T10:10:00Z", actor: factor-a, action: submit_offer, id: offer-1, args: { invoice: inv-1, factor: factor-a, face_minor: "125000", advance_minor: "100000" }, expect: { ok: true } }
+  - { at: "2026-03-02T10:20:00Z", actor: factor-a, action: register, id: reg-1, args: { offer: offer-1 }, expect: { ok: true } }
+  - { at: "2026-03-03T10:00:00Z", actor: retailer-a, action: customer_event, args: { invoice: inv-1, event: pay, amount_minor: "125000", date: "2026-03-03" } }
+  - { at: "2026-03-04T10:00:00Z", actor: factor-a, action: record_receipt, id: rcpt-1, args: { offer: offer-1, amount_minor: "125000", date: "2026-03-04" }, expect: { ok: true } }
+  - { at: "2026-03-04T10:30:00Z", actor: supplier, action: ingest, id: ing-4, args: { invoice: inv-1, source: portal }, expect: { ok: true } }
+  - { at: "2026-03-05T10:00:00Z", actor: system, action: schedule_run, id: run-1, args: { period: { start: "2026-03-01", end: "2026-03-05" } }, expect: { ok: true } }
+  - { at: "2026-03-05T12:00:00Z", actor: system, action: tick, id: tick-1, args: {}, expect: { ok: true } }
+
+
+
+expect:
+  alerts: []
+  purchase_states: { offer-1: settled }

@@ -43,3 +43,8 @@ edition = "2021"
 rust-version = "1.95"
 version = "0.0.0"
 publish = false
+
+# D-s4-l4e-9: dependencies (crypto above all) are built optimized in dev and test; workspace crates keep
+# debug assertions and overflow checks.
+[profile.dev.package."*"]
+opt-level = 2

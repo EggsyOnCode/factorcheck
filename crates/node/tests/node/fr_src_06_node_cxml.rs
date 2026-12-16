@@ -293,10 +293,15 @@ fn fr_src_06_node_cxml_the_same_message_without_a_presentation_stays_grade_b_and
         .iter()
         .all(|r| r.evidence.method == EvidenceMethod::Unverified));
     let ids = ids_of(&ingest(&fx, &records));
-    // Grade B over a customer-side source (FR-SRC-02): the invoice opens, but a grade-A program refuses it.
+    // Grade B over a customer-side source (FR-SRC-02), checked on the evidence itself.
+    for id in &ids {
+        assert_eq!(verify(&fx, id).json()["grade"], "B");
+    }
+    // The unproven records carry no approved amount (D-s4-l4cxml-6), and the offer checks amount, then status,
+    // then grade (D-s2-l2a-3): it is refused at the amount, so a grade-A program cannot be reached.
     let r = offer(&fx, &ids);
     assert_eq!(r.status, 422, "{}", r.text());
-    assert_eq!(r.code(), "financing.grade_below_minimum");
+    assert_eq!(r.code(), "financing.amount_mismatch");
     assert_eq!(
         fx.log_head().0,
         0,
@@ -310,8 +315,12 @@ fn fr_src_06_node_cxml_a_proven_and_an_unproven_copy_of_one_message_never_mix_up
     // through the proven evidence ids.
     let fx = node_world();
     let weak = ids_of(&ingest(&fx, &unproven_records()));
+    for id in &weak {
+        assert_eq!(verify(&fx, id).json()["grade"], "B");
+    }
     let r = offer(&fx, &weak);
-    assert_eq!(r.code(), "financing.grade_below_minimum");
+    assert_eq!(r.status, 422, "{}", r.text());
+    assert_eq!(r.code(), "financing.amount_mismatch", "D-s4-l4cxml-6, D-s2-l2a-3");
     let strong = ids_of(&ingest(&fx, &proven_records(&fx)));
     assert_eq!(offer(&fx, &strong).status, 201);
 }

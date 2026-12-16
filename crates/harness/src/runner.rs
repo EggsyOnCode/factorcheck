@@ -1171,7 +1171,6 @@ impl Harness {
             .get(factor)
             .and_then(|p| p.signer.clone())
             .ok_or(AppError::NotFound)?;
-        self.make_program_known(factor)?;
         let mut evaluated = 0u64;
         for guess in 0..guesses {
             let expiry = Instant::from_millis(self.clock.instant().millis() + 5 * 60 * 1000);
@@ -1195,43 +1194,6 @@ impl Harness {
             attempted: guesses,
             evaluated,
         });
-        Ok(())
-    }
-
-    /// The operators find a factor's pseudonym key only in programs that already hold an offer
-    /// (`crates/node/src/infra.rs`), so a probe in a program without one starts with the offer a real
-    /// probing factor would have received: the supplier offers the first ingested invoice to it (D-s4-l4wire-7).
-    /// The offer is not registered and changes no tree.
-    fn make_program_known(&mut self, factor: &str) -> Outcome {
-        if !self.offers.is_empty() {
-            return Ok(());
-        }
-        let factor_id = self.actor_of(factor)?;
-        let Some((handle, evidence)) = self
-            .evidence
-            .iter()
-            .find(|(_, ids)| !ids.is_empty())
-            .map(|(h, ids)| (h.clone(), ids.clone()))
-        else {
-            return Ok(());
-        };
-        let inv = self.invoices.get(&handle).ok_or(AppError::NotFound)?;
-        let face = inv.truth.approved;
-        let advance = face * i128::from(self.scenario.terms.advance_rate_bp) / 10_000;
-        let key = format!("{}-probe-offer", self.scenario.id);
-        let cmd = SubmitOffer {
-            idempotency_key: key,
-            actor: self.supplier,
-            program_id: self.program,
-            factor: factor_id,
-            invoice_key: inv.key,
-            face: money(face)?,
-            requested_advance: money(advance)?,
-            evidence_ids: evidence,
-        };
-        self.call("FinancingService::submit_offer");
-        // Whether the offer is accepted does not matter: the operators learn the program from the event.
-        let _ = self.remote.submit_offer(cmd);
         Ok(())
     }
 

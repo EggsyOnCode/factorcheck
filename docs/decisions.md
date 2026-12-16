@@ -737,7 +737,7 @@ Decision: aggregates load with version 0, so domain events of one aggregate woul
 ### D-s4-l4a-12: In-memory worklists, no listing ports  (PROVISIONAL)
 Decision: the frozen ports list no programs, runs, evidence or purchase-to-program mapping. The app remembers what it created (programs, runs, evidence ids, purchase programs, sealed-input submitters) in private state and `tick` walks that. After a restart the worklist is empty until a listing port is added; a follow-up port change (post-freeze) is needed for a production deployment.
 
-### D-s4-l4a-13: Ingest idempotency and delivery  (PROVISIONAL)
+### D-s4-l4a-13: Ingest idempotency and delivery  (PROVISIONAL, AMENDED by D-s4-l4tight-1)
 Decision: ingest is a batch re-pull. Its request hash covers actor, program and record count only (raw proofs of a re-pull differ in capture time), a same-key repeat returns the stored ids, is not counted in `IdempotentReplays`, and does not dispatch the outbox itself; every other use case dispatches pending outbox entries after commit and also after a failed attempt, and `tick` does too.
 
 ### D-s4-l4a-14: Private SHA-256, hand-rolled reply codec, no ed25519 in the app  (PROVISIONAL)
@@ -1111,3 +1111,11 @@ Consequences: none.
 ### D-s4-l4wire-11: crates/harness/src/lib.rs not listed in coverage scope  (PROVISIONAL)
 Decision: lib.rs holds only `mod` and `pub use` lines, no instrumented code, so llvm-cov omits it and scripts/coverage-scope.sh fails any listed file missing from the report. It is removed from docs/coverage-scope.yaml; every file with code stays listed (no exclusion of code).
 Consequences: NFR-15.
+
+### D-s4-l4tight-1: Ingest request hash binds the content  (PROVISIONAL, orchestrator ruling; amends D-s4-l4a-13)
+Decision: the ingest request hash covers the actor, the program and, for each record in order, the source id, source type, method and all facts. It does not cover captured_at, proof_ref, raw bytes or paid_status_reported, so a re-pull of the same facts with fresh proofs is the same request and returns the stored ids with no new side effects (not counted as an idempotent replay), while two different batches of equal length under one key give `app.idempotency_key_reuse` with no side effects.
+Consequences: NFR-07, FR-API-03. Supersedes the "record count only" hash of D-s4-l4a-13.
+
+### D-s4-l4tight-2: Operators decide by program membership  (PROVISIONAL)
+Decision: the node's key lookup finds a factor pseudonym key in every program the application has saved (SharedStore records each program saved through a committed transaction), not only in programs that hold an offer. The operator checks are unchanged: signature, expiry, nonce, per-factor quota of 1000 per 3600 s; a non-member, an unknown program, a forged signature, an expired intent and an over-quota factor are refused. An operator learns nothing extra (the answer is the same error or evaluation as before). The harness probe no longer submits an offer first (`make_program_known` removed). Amends D-s4-l4wire-7.
+Consequences: FR-REG-06, FR-REG-05. Touches crates/node/src/node.rs by one line (SharedStore::new) beyond the owned list, needed because the store gained a field.

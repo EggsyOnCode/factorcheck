@@ -363,7 +363,7 @@ impl Node {
             key: shares[i].public_key(),
         });
 
-        let store = SharedStore(Arc::new(MemStore::new()));
+        let store = SharedStore::new(MemStore::new());
         let keys = StoredKeys::new(store.clone());
         let mut started = Vec::new();
         let mut shares = shares.into_iter();

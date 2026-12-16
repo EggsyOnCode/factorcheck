@@ -50,6 +50,22 @@ competing factors who fund the same supplier check, without showing each other t
 - **Reconciliation.** Factor books and supplier data are sealed to an enclave (HPKE). Each party receives only the
   alerts meant for it.
 
+## Results
+
+FactorCheck was compared with three simpler approaches on 13 scenarios written to exercise these frauds. The counts
+show what each approach *can* catch, not real-world rates.
+
+| | Spreadsheets with audits | Shared salted hashes | Central registry | FactorCheck |
+|---|---|---|---|---|
+| Frauds caught, 13 scenarios | 0 of 7 | 2 of 7 | 2 of 7 | 7 of 7 |
+| Frauds caught, one longer scenario | 0 of 8 | 2 of 8 | 2 of 8 | 6 of 8 |
+
+The 13 scenarios are shorter than the 30-day audit delay, so audits could not catch anything there. The
+[comparison report](docs/report.md) explains this, the two frauds FactorCheck missed, and where it does no better.
+
+Three of the four speed targets are met. Reconciling 100 000 purchases is not: it takes about 8 minutes against a
+10-second target. See [the benchmarks](docs/bench.md).
+
 ## Try it
 
 You need Rust (rustup installs the pinned 1.95.0). The full test suite also needs
@@ -88,6 +104,8 @@ cd contracts && forge test    # Solidity tests
 | `make ci` | Format, lint, dependency policy, tests, coverage, contracts, architecture rules. Also needs `cargo-llvm-cov` and `cargo-deny` 0.21.0 |
 | `make trace` | Which requirements have a test |
 | `make determinism` | The same inputs give byte-identical output |
+| `make report` | Regenerates the comparison report |
+| `make bench` | Measures the speed targets. It currently exits with an error because reconciliation misses its target |
 
 ## Progress
 
@@ -96,12 +114,16 @@ cd contracts && forge test    # Solidity tests
 | 0 to 3 | Interfaces, domain core, contract, evidence sources, zkTLS, operators, simulated enclave | Done |
 | 4 | Composed node, HTTP API, scenario harness, 13 end-to-end golden scenarios | Done |
 | 5 | On-chain anchoring with operator co-signing, on a local Anvil chain | Done |
-| 6 | Comparison with three baseline approaches, benchmarks | In progress |
+| 6 | Comparison with three baseline approaches, benchmarks | Done, except the reconciliation speed target |
 | 7 | Real AWS Nitro Enclave | Not started |
 
 ## Known limits
 
 - The enclave is simulated, so it gives no hardware protection yet.
+- Reconciliation is slow at scale: about 8 minutes for 100 000 purchases.
+- Guessing invoice numbers is slowed, not prevented. Operators allow each factor 1 000 lookups an hour by default, and
+  a correct guess reveals that the invoice is registered.
+- An invoice reduced after funding can go unnoticed when the customer's other invoices cover the difference.
 - The log and other state are kept in memory and are lost on restart.
 - The three operators run inside one process. Real independence needs separate deployments.
 - Nothing has been deployed to a public chain.
@@ -127,6 +149,7 @@ cd contracts && forge test    # Solidity tests
 
 ## Documentation
 
+- [Comparison report](docs/report.md) and [benchmarks](docs/bench.md)
 - [Requirements (SRS)](docs/srs.md)
 - [Decision log](docs/decisions.md): entries marked PROVISIONAL are still open for review
 - [Build plan](docs/plan.md)

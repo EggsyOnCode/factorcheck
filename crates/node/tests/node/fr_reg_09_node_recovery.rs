@@ -199,7 +199,7 @@ fn fr_reg_09_node_a_proposal_that_does_not_extend_the_chains_anchor_is_refused()
             &a,
             i,
             1,
-            &latest(&a)["root"].as_str().expect("root").to_string(),
+            latest(&a)["root"].as_str().expect("root"),
             2,
         ));
     }

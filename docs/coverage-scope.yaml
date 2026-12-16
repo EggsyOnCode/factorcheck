@@ -296,3 +296,8 @@ files:
     lane: s6-l6c
   - path: benches/src/recon_suite.rs
     lane: s6-l6c
+
+  - path: crates/harness/src/report/comparison.rs
+    lane: s6-l6b
+  - path: crates/harness/src/bin/comparison_report.rs
+    lane: s6-l6b

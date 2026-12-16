@@ -7,6 +7,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+pub mod comparison;
+
 /// One timeline entry of the report (schema `report.schema.json` `timeline`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TimelineRow {

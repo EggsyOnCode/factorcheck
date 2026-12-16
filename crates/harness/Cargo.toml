@@ -37,6 +37,10 @@ ed25519-dalek = "2"
 name = "record-presentations"
 path = "src/bin/record_presentations.rs"
 
+[[bin]]
+name = "comparison-report"
+path = "src/bin/comparison_report.rs"
+
 [dev-dependencies]
 regex = "1"
 proptest = "1"

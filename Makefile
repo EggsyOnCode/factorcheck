@@ -5,7 +5,7 @@ SHELL := bash
 
 TRACE_DIR := target/trace
 
-.PHONY: ci trace trace-strict determinism bench certs anvil
+.PHONY: ci trace trace-strict determinism bench certs anvil report report-check
 
 # NFR-15: fmt, clippy -D warnings, cargo deny, tests (nothing skipped), coverage gate on domain and app only,
 # forge test, archtest, trace report. An #[ignore] test that is not in docs/trace-deferred.yaml fails `make trace`.
@@ -58,6 +58,13 @@ determinism:
 # FACTORCHECK_BENCH_SCALE=tiny runs a small smoke version; the default is the full scale.
 bench:
 	cargo run --release -p factorcheck-bench
+
+# FR-BL-06: regenerate docs/report.md and the comparison goldens; report-check fails when either is stale.
+report:
+	cargo run -p factorcheck-harness --bin comparison-report -- write --root .
+
+report-check:
+	cargo run -p factorcheck-harness --bin comparison-report -- check --root .
 
 certs:
 	bash scripts/certs.sh

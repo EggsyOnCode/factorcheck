@@ -368,3 +368,82 @@ fn fr_bl_02_runs_on_every_self_test_scenario() {
         assert!(run.extras.enumeration.success_bp <= 10_000, "{name}");
     }
 }
+
+/// An attacker holding INV-1101 (factor-a) and a victim at the given ordinal (factor-b), 10000 guesses.
+fn neighbour_attack(victim_ordinal: u32) -> b::Enumeration {
+    let own = inv_with(1, "INV-1101", "PO-1101");
+    let victim = inv_with(
+        2,
+        &format!("INV-{victim_ordinal}"),
+        &format!("PO-{victim_ordinal}"),
+    );
+    attack(
+        &[own, victim],
+        &[
+            ("factor-a", "offer-a", "inv-1", 5),
+            ("factor-b", "offer-b", "inv-2", 6),
+        ],
+        10_000,
+    )
+}
+
+#[test]
+fn fr_bl_02_attacker_recovers_the_next_invoice_above_the_small_grid() {
+    // Ordinals 1101 and above are far beyond sqrt(10000) = 100: a grid anchored at 1 cannot reach them, a
+    // competent attacker who learned the format from INV-1101 searches next to it.
+    let e = neighbour_attack(1102);
+    assert_eq!(e.victims, 1);
+    assert_eq!(e.recovered, 1);
+    assert!(e.success_bp > 0);
+    assert_eq!(e.success_bp, 10_000);
+    assert!(e.candidates_tried <= e.guesses);
+    assert_eq!(e.learned_by_owner.get("factor-b"), Some(&1));
+}
+
+#[test]
+fn fr_bl_02_attacker_recovers_a_victim_two_ordinals_away() {
+    let e = neighbour_attack(1103);
+    assert_eq!(e.recovered, 1);
+    assert!(e.success_bp > 0);
+    assert!(e.candidates_tried <= e.guesses);
+}
+
+#[test]
+fn fr_bl_02_runs_on_every_golden_scenario() {
+    let files = golden_files();
+    assert_eq!(files.len(), 13, "s01 to s13");
+    for path in files {
+        let s = load_golden(&path);
+        let run = b::run(&s).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+        let again = b::run(&s).expect("rerun");
+        assert_eq!(run, again, "{} is deterministic", path.display());
+        let r = &run.report;
+        assert_eq!(r.name, NAME);
+        for (i, c) in r.frauds.iter().enumerate() {
+            assert!(c.detected <= c.injected, "{} F{}", path.display(), i + 1);
+        }
+        assert!(r.money_against_bad_minor >= 0 && r.money_before_detection_minor >= 0);
+        let e = &run.extras.enumeration;
+        assert!(e.success_bp <= 10_000, "{}", path.display());
+        assert!(e.recovered <= e.victims, "{}", path.display());
+        assert!(e.candidates_tried <= e.guesses, "{}", path.display());
+        assert_eq!(
+            e.learned_by_owner.values().sum::<u64>(),
+            e.recovered,
+            "{}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn fr_bl_02_s01_enumeration_rate_is_non_zero() {
+    // s01: factor-a (the default attacker) holds INV-1101 and INV-1102; factor-b's INV-1103 is the neighbour.
+    let path = golden_files().remove(0);
+    assert!(path.to_string_lossy().contains("s01-"));
+    let run = b::run(&load_golden(&path)).expect("run");
+    let e = &run.extras.enumeration;
+    assert_eq!(e.victims, 1);
+    assert!(e.recovered >= 1);
+    assert!(e.success_bp > 0);
+}

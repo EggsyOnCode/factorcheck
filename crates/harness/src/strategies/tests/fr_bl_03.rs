@@ -202,3 +202,29 @@ fn fr_bl_03_runs_on_every_self_test_scenario() {
         );
     }
 }
+
+#[test]
+fn fr_bl_03_runs_on_every_golden_scenario() {
+    for path in golden_files() {
+        let s = load_golden(&path);
+        let run = c::run(&s).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+        assert_eq!(run, c::run(&s).expect("rerun"), "{}", path.display());
+        let r = &run.report;
+        assert_eq!(r.name, "C_central_registry");
+        for (i, f) in r.frauds.iter().enumerate() {
+            assert!(f.detected <= f.injected, "{} F{}", path.display(), i + 1);
+        }
+        assert!(r.money_against_bad_minor >= 0 && r.money_before_detection_minor >= 0);
+        assert_eq!(
+            run.extras.visible_by_party.get("operator"),
+            Some(&run.extras.records_visible_to_non_owner),
+            "{}",
+            path.display()
+        );
+        assert!(
+            r.data_exposed.contains_key("operator"),
+            "{}",
+            path.display()
+        );
+    }
+}

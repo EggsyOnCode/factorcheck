@@ -20,6 +20,28 @@ pub fn load_file(name: &str) -> Scenario {
     Scenario::load(&path).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
+/// The golden scenario files s01 to s13 of the repository, sorted by name.
+pub fn golden_files() -> Vec<std::path::PathBuf> {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/scenarios");
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|x| x == "yaml")
+                && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                    n.starts_with('s') && n[1..3].bytes().all(|b| b.is_ascii_digit())
+                })
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+pub fn load_golden(path: &std::path::Path) -> Scenario {
+    Scenario::load(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
 pub const SELF_TEST_FILES: [&str; 12] = [
     "st01-happy-path",
     "st02-double-sale",

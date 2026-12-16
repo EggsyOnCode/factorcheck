@@ -56,13 +56,14 @@ fn fr_reg_09_node_operators_sign_the_log_head_over_http_and_refuse_the_rest() {
 }
 
 #[test]
-fn fr_reg_09_node_an_operator_keeps_its_nonce_across_the_tick_and_a_second_request() {
+fn fr_reg_09_node_an_operator_follows_the_chains_nonce_across_the_tick_and_a_second_request() {
     let a = Anchored::start(1);
     a.register_leaf();
     a.fx.node().tick().expect("tick");
     let (size, root) = a.fx.log_head();
-    // nonce 1 was signed by the tick for this root: asking again is answered, nonce 2 needs a larger size
-    assert_eq!(sign(&a, 0, 1, size, &root, 1).status, 200);
+    // nonce 1 is on the chain now (D-s5-l5c-1: nonce = chain latest + 1): it is not signed again, and nonce 2
+    // needs a larger size than the anchored one
+    refused(&sign(&a, 0, 1, size, &root, 1));
     refused(&sign(&a, 0, 1, size, &root, 2));
 }
 

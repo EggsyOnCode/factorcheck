@@ -1,0 +1,30 @@
+schema_version: 1
+id: s03-fabricated-invoice
+title: "Golden 3, fabricated invoice"
+description: "The supplier offers an invoice the customer has no record of; the customer network shows nothing and only the supplier's own system backs it (grade C at best, below the program minimum A). The real node has no verifier route for supplier-system evidence, so the offer is refused when that evidence fails verification, before any registration (F1)."
+customers:
+  - { handle: retailer-a, customer_id: E123456789, profile: "retailer-a@3" }
+program:
+  key_epoch: 1
+  terms:
+    eligible_statuses: [approved, scheduled]
+    min_grade: A
+    advance_rate_bp: 8000
+    concentration_limit_bp: 10000
+    remittance_window_business_days: 5
+    evidence_freshness_secs: 86400
+    roll_forward_tolerance_minor: "0"
+factors:
+  - { handle: factor-a, label: "Factor A" }
+invoices: []
+supplier_behavior:
+  - { kind: fabricate, handle: ghost, customer: retailer-a, customer_ref: "INV-1301", po_no: "PO-1301", claimed_minor: "250000" }
+timeline:
+  - { at: "2026-03-02T10:00:00Z", actor: supplier, action: ingest, id: ing-net, args: { invoice: ghost, source: cxml }, expect: { ok: true } }
+  - { at: "2026-03-02T10:01:00Z", actor: supplier, action: ingest, id: ing-own, args: { invoice: ghost, source: supplier }, expect: { ok: true } }
+  - { at: "2026-03-02T10:05:00Z", actor: factor-a, action: submit_offer, id: offer-a, args: { invoice: ghost, factor: factor-a, face_minor: "250000", advance_minor: "200000" }, expect: { error: "verify.server_name_mismatch" } }
+expect:
+  tree_size_unchanged_after: [offer-a]
+  purchase_states: { offer-a: rejected }
+  detection:
+    - { fraud: F1, point: before_funding }

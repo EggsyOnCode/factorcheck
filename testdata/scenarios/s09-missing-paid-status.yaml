@@ -1,0 +1,41 @@
+schema_version: 1
+id: s09-missing-paid-status
+title: "Golden 9, missing paid status"
+description: "The customer pays through a cXML network that never sends Paid (paid_status_reported false, D-47); the real cXML route proves the approved status, the run reports the remittance as Unknown and raises no break (FR-SRC-04, FR-REC-07)."
+customers:
+  - { handle: retailer-a, customer_id: E123456789, profile: "retailer-a@3" }
+program:
+  key_epoch: 1
+  terms:
+    eligible_statuses: [approved, scheduled]
+    min_grade: A
+    advance_rate_bp: 8000
+    concentration_limit_bp: 10000
+    remittance_window_business_days: 5
+    evidence_freshness_secs: 86400
+    roll_forward_tolerance_minor: "0"
+factors:
+  - { handle: factor-a, label: "Factor A" }
+invoices:
+  - handle: inv-1
+    customer: retailer-a
+    customer_ref: "INV-1901"
+    po_no: "PO-1901"
+    supplier_number: "SUP-1901"
+    original_minor: "275000"
+    approved_minor: "275000"
+    status: approved
+    route: cxml
+supplier_behavior: []
+timeline:
+  - { at: "2026-03-02T10:00:00Z", actor: supplier, action: ingest, id: ing-1, args: { invoice: inv-1, source: cxml }, expect: { ok: true } }
+  - { at: "2026-03-02T10:05:00Z", actor: factor-a, action: submit_offer, id: offer-a, args: { invoice: inv-1, factor: factor-a, face_minor: "275000", advance_minor: "220000" }, expect: { ok: true } }
+  - { at: "2026-03-02T10:10:00Z", actor: factor-a, action: register, id: reg-a, args: { offer: offer-a }, expect: { ok: true } }
+  - { at: "2026-03-03T10:00:00Z", actor: retailer-a, action: customer_event, args: { invoice: inv-1, event: pay, amount_minor: "275000", date: "2026-03-03" } }
+  - { at: "2026-03-12T10:00:00Z", actor: supplier, action: ingest, id: ing-2, args: { invoice: inv-1, source: cxml }, expect: { ok: true } }
+  - { at: "2026-03-12T10:05:00Z", actor: system, action: schedule_run, id: run-1, args: { period: { start: "2026-03-01", end: "2026-03-12" } }, expect: { ok: true } }
+expect:
+  alerts:
+    - { kind: remittance_unknown, recipient: factor-a }
+    - { kind: remittance_unknown, recipient: supplier }
+  purchase_states: { offer-a: registered }

@@ -25,7 +25,7 @@ if [ ! -f "$out/ca.pem" ]; then
   "$rec" init "$out"
 fi
 
-plan="$("$rec" plan "$root"/crates/harness/tests/scenarios/*.yaml)"
+plan="$("$rec" plan "$root"/crates/harness/tests/scenarios/*.yaml "$root"/testdata/scenarios/*.yaml)"
 
 # Stale files of an earlier plan are removed so the directory holds exactly what replay needs.
 find "$out" -maxdepth 1 -name 'page-*.json' -delete

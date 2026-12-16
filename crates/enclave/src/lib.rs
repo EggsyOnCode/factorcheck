@@ -233,6 +233,8 @@ struct RunState {
     supplier: Option<(SupplierInput, [u8; 32])>,
     factors: BTreeMap<ParticipantId, (FactorInput, [u8; 32])>,
     intent: Option<RunIntent>,
+    /// The number the host passed to `run_intent`: an upper bound on the invoice count (D-s4-l4unmatched-1).
+    host_declared: u32,
     /// Tags derived so far; kept so a retry after a later failure spends no further operator quota.
     tags: Option<BTreeMap<InvoiceKey, Tag>>,
     /// The finished result; a repeated `compute` returns it unchanged (FR-REC-10).
@@ -375,6 +377,19 @@ where
         nonce: Nonce,
     ) -> Result<RunIntent, EnclaveError> {
         let enclave_key = self.signing_public_key();
+        let host_declared = declared_invoices;
+        // D-s4-l4unmatched-1: with the supplier input present, the enclave signs the count it can see.
+        let declared_invoices = match self.runs.get(&run).and_then(|r| r.supplier.as_ref()) {
+            Some((supplier, _)) => {
+                let keys: BTreeSet<InvoiceKey> = supplier
+                    .customers
+                    .iter()
+                    .flat_map(|c| c.invoices.iter().map(|i| i.invoice_key))
+                    .collect();
+                u32::try_from(keys.len()).map_err(|_| EnclaveError::QuotaTooSmall)?
+            }
+            None => declared_invoices,
+        };
         let mut message = ENCLAVE_INTENT_SIGNATURE_DOMAIN.as_bytes().to_vec();
         message.extend_from_slice(run.as_bytes());
         message.extend_from_slice(&declared_invoices.to_be_bytes());
@@ -389,7 +404,9 @@ where
             enclave_key,
             signature: self.signing_key.sign(&message).to_bytes(),
         };
-        self.runs.entry(run).or_default().intent = Some(intent.clone());
+        let state = self.runs.entry(run).or_default();
+        state.intent = Some(intent.clone());
+        state.host_declared = host_declared;
         Ok(intent)
     }
 
@@ -401,6 +418,7 @@ where
             return Ok(done.clone());
         }
         let intent = state.intent.clone().ok_or(EnclaveError::NoRunIntent)?;
+        let host_declared = state.host_declared;
         let (supplier, _) = state
             .supplier
             .clone()
@@ -408,7 +426,7 @@ where
         let tags = match state.tags.clone() {
             Some(tags) => tags,
             None => {
-                let tags = self.derive_tags(&supplier, &intent)?;
+                let tags = self.derive_tags(&supplier, &intent, host_declared)?;
                 self.runs.entry(run).or_default().tags = Some(tags.clone());
                 tags
             }
@@ -466,6 +484,7 @@ where
         &mut self,
         supplier: &SupplierInput,
         intent: &RunIntent,
+        host_declared: u32,
     ) -> Result<BTreeMap<InvoiceKey, Tag>, EnclaveError> {
         let keys: BTreeSet<InvoiceKey> = supplier
             .customers
@@ -473,7 +492,7 @@ where
             .flat_map(|c| c.invoices.iter().map(|i| i.invoice_key))
             .collect();
         let quota = u32::try_from(keys.len()).map_err(|_| EnclaveError::QuotaTooSmall)?;
-        if intent.declared_invoices < quota {
+        if host_declared < quota {
             return Err(EnclaveError::QuotaTooSmall);
         }
         let mut published: BTreeMap<u8, Result<[u8; 32], ProxyError>> = BTreeMap::new();

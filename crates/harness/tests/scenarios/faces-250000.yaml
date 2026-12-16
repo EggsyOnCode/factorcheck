@@ -1,0 +1,34 @@
+schema_version: 1
+id: faces-250000
+title: Recorded portal face 250000
+description: Records the presentation of a 250000 minor-unit invoice at the scenario instant, so generated property scenarios (RECORDED_FACES) replay on the real components.
+customers:
+  - { handle: retailer-a, customer_id: E123456789, profile: "retailer-a@3" }
+program:
+  key_epoch: 1
+  terms:
+    eligible_statuses: [approved, scheduled]
+    min_grade: A
+    advance_rate_bp: 8000
+    concentration_limit_bp: 10000
+    remittance_window_business_days: 5
+    evidence_freshness_secs: 86400
+    roll_forward_tolerance_minor: "0"
+factors:
+  - { handle: factor-0 }
+invoices:
+  - handle: inv-1
+    customer: retailer-a
+    customer_ref: "INV-0001"
+    po_no: "PO-1"
+    supplier_number: "S-1"
+    original_minor: "250000"
+    approved_minor: "250000"
+    status: approved
+    route: portal
+    tls: "1.2"
+supplier_behavior: []
+timeline:
+  - { at: "2026-03-02T10:00:00Z", actor: supplier, action: ingest, args: { invoice: inv-1, source: portal } }
+  - { at: "2026-03-02T10:01:00Z", actor: factor-0, action: submit_offer, id: offer-0, args: { invoice: inv-1, factor: factor-0, face_minor: "250000", advance_minor: "200000" } }
+  - { at: "2026-03-02T10:10:00Z", actor: factor-0, action: register, id: reg-0, args: { offer: offer-0 } }

@@ -44,5 +44,29 @@ Rules:
 - The customer identity of the records comes from the referenced normalization profile's `customer_id`.
 - The notary endpoint, notary public key and credentials are process configuration of the `zktls` adapter, not
   part of this file (credentials and cookies are never disclosed, FR-ZK-02; D-49.13).
-- The same schema family is extended by `kind: cxml_network` and `kind: ubl_ap` in lanes L1c and L3b by a
-  decision; Stage 0 freezes `portal_zktls` only.
+- The same schema family is extended by `kind: cxml_network` (below) and `kind: ubl_ap` by a decision; Stage 0
+  froze `portal_zktls` only.
+
+## `kind: cxml_network` (lane L4cxml, D-s4-l4cxml-5)
+
+A cXML network is proved over the supplier's authenticated TLS 1.2 session with the whole response body disclosed
+(D-s4-l4cxml-1). Files live under `<adapters_dir>/cxml/` (the portal loader reads `<adapters_dir>/*.yaml` only);
+loader `CxmlNetworkConfig` in `crates/adapters/src-cxml`.
+
+```yaml
+adapter: cxml-network
+kind: cxml_network
+host: cxml.test                       # expected server name (bare host name, no port)
+tls: "1.2"
+request:
+  method: GET
+  path: /documents/{customer_invoice_ref}.xml
+disclosure: response                  # required; the only value: the whole response (status line, headers, body) is disclosed as one range from byte 0 (D-s4-l4cxml-14)
+paid_status_reported: false           # optional, default false; true is refused (cXML does not report Paid, D-47)
+normalization_profile: retailer-a@3
+```
+
+Rules: every key above except `paid_status_reported` is required; an unknown key fails at load; there is no
+`fields`, `status_map` or `redact` (the parser maps statuses and the whole response is disclosed). The old value `body` (D-s4-l4cxml-1) is refused at load. A body that names
+a credential element (`SharedSecret`, `DigitalSignature`, `CredentialMac`) is never proved and never accepted
+(D-s4-l4cxml-2). A response with a header outside the allowlist (content-type, content-length, connection, date, server, cache-control, last-modified) is never proved and never accepted (D-s4-l4cxml-14). The facts come from the proven body bytes only.

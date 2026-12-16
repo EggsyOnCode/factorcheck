@@ -16,6 +16,24 @@ fn over_advanced(inv: factorcheck_domain::reconciliation::InvoiceEntry, closing:
         .any(|a| matches!(a, AlertContent::OverAdvance { .. }))
 }
 
+/// Every alert of the run is the D-55 unmatched pair: factor 1 gets the purchase IDs below, the supplier the notice.
+fn assert_only_unmatched(out: &[factorcheck_domain::reconciliation::RunOutput], purchase: u8) {
+    for o in out {
+        if o.recipient == who(1) {
+            assert_eq!(
+                o.alerts,
+                vec![AlertContent::UnmatchedPurchase {
+                    purchase_ids: vec![pid(purchase)]
+                }]
+            );
+        } else if o.recipient == who(SUPPLIER) {
+            assert_eq!(o.alerts, vec![AlertContent::UnmatchedSupplier]);
+        } else {
+            assert!(o.alerts.is_empty(), "{:?}", o.alerts);
+        }
+    }
+}
+
 #[test]
 fn fr_rec_03_grade_a_evidence_makes_the_invoice_usable() {
     assert!(over_advanced(invoice(1, 1000), 1000));
@@ -44,7 +62,8 @@ fn fr_rec_03_the_minimum_grade_comes_from_the_run_parameters() {
     let c_inv = with_evidence(invoice(1, 1000), vec![evidence(b"C", true)]);
     let s = supplier(vec![section(1, 0, 0, vec![c_inv])]);
     let out = run(&p, 1, &s, &[factor(1, vec![purchase(1, 1, 2000, 2000)])]).expect("evaluate");
-    assert_no_alerts(&out);
+    // red-fix (D-55): the purchase on the unusable invoice is reported as unmatched, nothing else
+    assert_only_unmatched(&out, 1);
 }
 
 #[test]
@@ -107,5 +126,6 @@ fn fr_rec_03_ignored_invoices_stay_out_of_every_check() {
             vec![receipt(date(2026, 3, 3), 5)],
         )],
     );
-    assert_no_alerts(&run_ok(1, &s, &[f]));
+    // red-fix (D-55): nothing is raised for the invoice, and its purchase is reported as unmatched
+    assert_only_unmatched(&run_ok(1, &s, &[f]), 1);
 }

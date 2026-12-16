@@ -18,12 +18,16 @@ serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 ed25519-dalek = "2"
 rustls-pki-types = "1"
+quick-xml = "0.42"
 
 [dev-dependencies]
 factorcheck-domain = { path = "../../domain" }
 factorcheck-ports = { path = "../../ports" }
 factorcheck-notary = { path = "../../../services/notary" }
 factorcheck-mock-portal = { path = "../../../services/mock-portal" }
+factorcheck-mock-cxml-network = { path = "../../../services/mock-cxml-network" }
 ed25519-dalek = "2"
 proptest = "1"
 sha2 = "0.10"
+# L4cxml tests: a raw TLS 1.2 server that serves exact response bytes (framing attacks of D-s4-l4cxml-14).
+rustls = { version = ">=0.23, <0.23.48", default-features = false, features = ["std", "ring", "tls12"] }

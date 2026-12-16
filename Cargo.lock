@@ -2377,11 +2377,13 @@ dependencies = [
  "factorcheck-enclave",
  "factorcheck-membus",
  "factorcheck-memstore",
+ "factorcheck-mock-cxml-network",
  "factorcheck-mock-portal",
  "factorcheck-node",
  "factorcheck-normalization-yaml",
  "factorcheck-notary",
  "factorcheck-ports",
+ "factorcheck-src-cxml",
  "factorcheck-src-portal",
  "factorcheck-taglog",
  "factorcheck-voprf-client",
@@ -2440,9 +2442,11 @@ name = "factorcheck-mock-cxml-network"
 version = "0.0.0"
 dependencies = [
  "factorcheck-domain",
+ "factorcheck-mock-portal",
  "factorcheck-ports",
  "factorcheck-src-cxml",
  "proptest",
+ "rustls",
 ]
 
 [[package]]
@@ -2481,6 +2485,7 @@ dependencies = [
  "factorcheck-http",
  "factorcheck-membus",
  "factorcheck-memstore",
+ "factorcheck-mock-cxml-network",
  "factorcheck-mock-portal",
  "factorcheck-node",
  "factorcheck-normalization-yaml",
@@ -2488,6 +2493,7 @@ dependencies = [
  "factorcheck-operator",
  "factorcheck-ports",
  "factorcheck-simenclave",
+ "factorcheck-src-cxml",
  "factorcheck-src-portal",
  "factorcheck-taglog",
  "factorcheck-voprf-client",
@@ -2587,11 +2593,25 @@ dependencies = [
 name = "factorcheck-src-cxml"
 version = "0.0.0"
 dependencies = [
+ "bincode",
+ "ed25519-dalek",
  "factorcheck-domain",
+ "factorcheck-mock-cxml-network",
+ "factorcheck-mock-portal",
+ "factorcheck-normalization-yaml",
+ "factorcheck-notary",
  "factorcheck-ports",
+ "factorcheck-zktls",
+ "futures",
  "proptest",
  "quick-xml",
+ "rustls-pki-types",
+ "serde",
+ "serde-saphyr",
  "sha2",
+ "tlsn",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -2697,11 +2717,14 @@ dependencies = [
  "bincode",
  "ed25519-dalek",
  "factorcheck-domain",
+ "factorcheck-mock-cxml-network",
  "factorcheck-mock-portal",
  "factorcheck-notary",
  "factorcheck-ports",
  "futures",
  "proptest",
+ "quick-xml",
+ "rustls",
  "rustls-pki-types",
  "serde",
  "sha2",

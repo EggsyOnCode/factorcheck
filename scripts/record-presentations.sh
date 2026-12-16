@@ -30,13 +30,21 @@ plan="$("$rec" plan "$root"/crates/harness/tests/scenarios/*.yaml)"
 # Stale files of an earlier plan are removed so the directory holds exactly what replay needs.
 find "$out" -maxdepth 1 -name 'page-*.json' -delete
 
-while IFS=$'\t' read -r at ref po status amount paid; do
-  [ -n "$at" ] || continue
+# A portal line has six fields; a cXML network line (D-s4-l4cxml-10) starts with the word `cxml` and has seven.
+while IFS=$'\t' read -r first rest; do
+  [ -n "$first" ] || continue
+  cmd=record
+  if [ "$first" = cxml ]; then
+    cmd=record-cxml
+    IFS=$'\t' read -r at ref po status amount paid <<<"$rest"
+  else
+    IFS=$'\t' read -r at ref po status amount paid <<<"$first"$'\t'"$rest"
+  fi
   when="$(date -u -d "@$at" '+%Y-%m-%d %H:%M:%S')"
   # Frozen wall clock, real monotonic clock: the TLS stack keeps its timers while its certificate and
   # session-time checks read the scenario instant.
   TZ=UTC FAKETIME_DONT_FAKE_MONOTONIC=1 "$faketime_bin" -f "$when" \
-    "$rec" record "$out" "$at" "$ref" "$po" "$status" "$amount" "$paid"
+    "$rec" "$cmd" "$out" "$at" "$ref" "$po" "$status" "$amount" "$paid"
 done <<<"$plan"
 rm -rf "$out/normalization"
 echo "recorded $(find "$out" -maxdepth 1 -name 'page-*.json' | wc -l) presentations in $out"

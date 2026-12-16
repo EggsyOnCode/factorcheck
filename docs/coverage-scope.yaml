@@ -204,6 +204,12 @@ files:
     lane: s4-l4node
   - path: crates/node/src/node.rs
     lane: s4-l4nodetests
+  - path: crates/app/src/evidence_uc.rs
+    lane: s4-l4facts
+  - path: crates/app/src/financing_uc.rs
+    lane: s4-l4facts
+  - path: crates/app/src/core.rs
+    lane: s4-l4facts
   - path: crates/domain/src/reconciliation/mod.rs
     lane: s4-l4enclavefacts
   - path: crates/domain/src/reconciliation/check.rs
@@ -252,3 +258,15 @@ files:
     lane: s5-l5c
   - path: crates/node/src/node.rs
     lane: s5-l5c
+  - path: crates/domain/src/reconciliation/check.rs
+    lane: s4-l4unmatched
+  - path: crates/domain/src/reconciliation/canon.rs
+    lane: s4-l4unmatched
+  - path: crates/enclave/src/lib.rs
+    lane: s4-l4unmatched
+  - path: crates/adapters/alertsink/src/lib.rs
+    lane: s4-l4unmatched
+  - path: crates/adapters/src-cxml/src/network.rs
+    lane: s4-l4cxml
+  - path: crates/adapters/zktls/src/document.rs
+    lane: s4-l4cxml

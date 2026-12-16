@@ -109,6 +109,8 @@ fn content_name(content: &AlertContent) -> &'static str {
         AlertContent::RollForwardBreak { .. } => "roll_forward_break",
         AlertContent::EarlyRepayment { .. } => "early_repayment",
         AlertContent::RemittanceUnknown { .. } => "remittance_unknown",
+        AlertContent::UnmatchedPurchase { .. } => "unmatched_purchase",
+        AlertContent::UnmatchedSupplier => "unmatched_supplier",
         AlertContent::SupplierNotice { .. } => "supplier_notice",
         AlertContent::RunCompleted => "run_completed",
     }

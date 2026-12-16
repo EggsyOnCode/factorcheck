@@ -7,9 +7,16 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: 1.95.0
+      # Small builds: the hosted runner has little free disk.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
-      # rust-toolchain.toml pins the toolchain (NFR-14); rustup installs it on first use.
+      # rust-toolchain.toml pins the toolchain (NFR-14). RUSTUP_TOOLCHAIN overrides that file, so its components are
+      # installed here explicitly.
+      - name: Install the pinned toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy,llvm-tools
       - name: Install cargo tools
         run: |
           cargo install --locked cargo-llvm-cov

@@ -262,6 +262,7 @@ fn sources(
                     fields: Vec::new(),
                     source_type: SourceType::CustomerNetwork,
                     paid_status_reported: network.paid_status_reported,
+                    accepts_unproven: true,
                 },
             );
             sources.insert(
@@ -305,6 +306,7 @@ fn sources(
                 fields: portal.fields.keys().cloned().collect(),
                 source_type: SourceType::CustomerPortal,
                 paid_status_reported: portal.paid_status_reported,
+                accepts_unproven: false,
             },
         );
         sources.insert(

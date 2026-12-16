@@ -108,10 +108,23 @@ impl<U: UnitOfWork> App<U> {
                     }
                 }
                 if failure.is_none() {
-                    let invoice = tx
-                        .invoices()
-                        .load(&cmd.program_id, &cmd.invoice_key)?
-                        .ok_or(AppError::NotFound)?;
+                    let Some(invoice) = tx.invoices().load(&cmd.program_id, &cmd.invoice_key)?
+                    else {
+                        // No invoice behind the offer. If the offer's own evidence is all below the
+                        // program minimum (a supplier-system record, grade C), that is the refusal; grade C
+                        // opens no invoice (I1, D-s4-l4e-6).
+                        let minimum = joined.terms().min_grade();
+                        if records.is_empty() || records.iter().any(|r| r.grade() >= minimum) {
+                            return Err(AppError::NotFound);
+                        }
+                        let reason = RejectReason::GradeBelowMinimum;
+                        events.extend(purchase.reject(reason, now)?);
+                        fx.count(Metric::OfferRejections, &[("reason", reason.as_str())]);
+                        tx.purchases().save(&purchase, 0)?;
+                        self.emit(tx, events)?;
+                        fx.count(Metric::OffersSubmitted, &[]);
+                        return Ok(Err(AppError::Financing(FinancingError::GradeBelowMinimum)));
+                    };
                     let snapshot = invoice.snapshot();
                     // Only evidence behind this invoice counts for it.
                     let refs: Vec<EvidenceRef> = records

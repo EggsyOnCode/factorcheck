@@ -12,3 +12,5 @@ mod fr_scn_03_wire;
 mod fr_scn_04_determinism;
 mod fr_scn_04_wire;
 mod fr_src_06_cxml;
+mod golden;
+mod golden_scenarios;

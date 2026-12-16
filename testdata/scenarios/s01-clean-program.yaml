@@ -1,0 +1,75 @@
+schema_version: 1
+id: s01-clean-program
+title: "Golden 1, clean program"
+description: "Three genuine invoices of one customer are financed by two factors, the customer pays, the factors receive the money, the run raises no alert and every purchase settles."
+customers:
+  - { handle: retailer-a, customer_id: E123456789, profile: "retailer-a@3" }
+program:
+  key_epoch: 1
+  terms:
+    eligible_statuses: [approved, scheduled]
+    min_grade: A
+    advance_rate_bp: 8000
+    concentration_limit_bp: 10000
+    remittance_window_business_days: 5
+    evidence_freshness_secs: 86400
+    roll_forward_tolerance_minor: "0"
+factors:
+  - { handle: factor-a, label: "Factor A" }
+  - { handle: factor-b, label: "Factor B" }
+invoices:
+  - handle: inv-1
+    customer: retailer-a
+    customer_ref: "INV-1101"
+    po_no: "PO-1101"
+    supplier_number: "SUP-1101"
+    original_minor: "125000"
+    approved_minor: "125000"
+    status: approved
+    route: portal
+    tls: "1.2"
+  - handle: inv-2
+    customer: retailer-a
+    customer_ref: "INV-1102"
+    po_no: "PO-1102"
+    supplier_number: "SUP-1102"
+    original_minor: "480050"
+    approved_minor: "480050"
+    status: approved
+    route: portal
+    tls: "1.2"
+  - handle: inv-3
+    customer: retailer-a
+    customer_ref: "INV-1103"
+    po_no: "PO-1103"
+    supplier_number: "SUP-1103"
+    original_minor: "73025"
+    approved_minor: "73025"
+    status: approved
+    route: portal
+    tls: "1.2"
+supplier_behavior: []
+timeline:
+  - { at: "2026-03-02T10:00:00Z", actor: supplier, action: ingest, id: ing-1, args: { invoice: inv-1, source: portal }, expect: { ok: true } }
+  - { at: "2026-03-02T10:01:00Z", actor: supplier, action: ingest, id: ing-2, args: { invoice: inv-2, source: portal }, expect: { ok: true } }
+  - { at: "2026-03-02T10:02:00Z", actor: supplier, action: ingest, id: ing-3, args: { invoice: inv-3, source: portal }, expect: { ok: true } }
+  - { at: "2026-03-02T10:10:00Z", actor: factor-a, action: submit_offer, id: offer-1, args: { invoice: inv-1, factor: factor-a, face_minor: "125000", advance_minor: "100000" }, expect: { ok: true } }
+  - { at: "2026-03-02T10:11:00Z", actor: factor-a, action: submit_offer, id: offer-2, args: { invoice: inv-2, factor: factor-a, face_minor: "480050", advance_minor: "384040" }, expect: { ok: true } }
+  - { at: "2026-03-02T10:12:00Z", actor: factor-b, action: submit_offer, id: offer-3, args: { invoice: inv-3, factor: factor-b, face_minor: "73025", advance_minor: "58420" }, expect: { ok: true } }
+  - { at: "2026-03-02T10:20:00Z", actor: factor-a, action: register, id: reg-1, args: { offer: offer-1 }, expect: { ok: true } }
+  - { at: "2026-03-02T10:21:00Z", actor: factor-a, action: register, id: reg-2, args: { offer: offer-2 }, expect: { ok: true } }
+  - { at: "2026-03-02T10:22:00Z", actor: factor-b, action: register, id: reg-3, args: { offer: offer-3 }, expect: { ok: true } }
+  - { at: "2026-03-03T10:00:00Z", actor: retailer-a, action: customer_event, args: { invoice: inv-1, event: pay, amount_minor: "125000", date: "2026-03-03" } }
+  - { at: "2026-03-03T10:01:00Z", actor: retailer-a, action: customer_event, args: { invoice: inv-2, event: pay, amount_minor: "480050", date: "2026-03-03" } }
+  - { at: "2026-03-03T10:02:00Z", actor: retailer-a, action: customer_event, args: { invoice: inv-3, event: pay, amount_minor: "73025", date: "2026-03-03" } }
+  - { at: "2026-03-04T10:00:00Z", actor: factor-a, action: record_receipt, id: rcpt-1, args: { offer: offer-1, amount_minor: "125000", date: "2026-03-04" }, expect: { ok: true } }
+  - { at: "2026-03-04T10:01:00Z", actor: factor-a, action: record_receipt, id: rcpt-2, args: { offer: offer-2, amount_minor: "480050", date: "2026-03-04" }, expect: { ok: true } }
+  - { at: "2026-03-04T10:02:00Z", actor: factor-b, action: record_receipt, id: rcpt-3, args: { offer: offer-3, amount_minor: "73025", date: "2026-03-04" }, expect: { ok: true } }
+  - { at: "2026-03-04T10:30:00Z", actor: supplier, action: ingest, id: ing-4, args: { invoice: inv-1, source: portal }, expect: { ok: true } }
+  - { at: "2026-03-04T10:31:00Z", actor: supplier, action: ingest, id: ing-5, args: { invoice: inv-2, source: portal }, expect: { ok: true } }
+  - { at: "2026-03-04T10:32:00Z", actor: supplier, action: ingest, id: ing-6, args: { invoice: inv-3, source: portal }, expect: { ok: true } }
+  - { at: "2026-03-05T10:00:00Z", actor: system, action: schedule_run, id: run-1, args: { period: { start: "2026-03-01", end: "2026-03-05" } }, expect: { ok: true } }
+  - { at: "2026-03-05T12:00:00Z", actor: system, action: tick, id: tick-1, args: {}, expect: { ok: true } }
+expect:
+  alerts: []
+  purchase_states: { offer-1: settled, offer-2: settled, offer-3: settled }

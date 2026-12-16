@@ -131,6 +131,13 @@ pub(crate) struct OpenedAlert {
     pub(crate) purchases: Vec<String>,
 }
 
+/// Refusal codes that accuse an invoice of fraud (D-s4-l4e-7); only these on a clean invoice are false
+/// positives. Every other refusal is a program term.
+const FRAUD_CLASS_CODES: [&str; 2] = [
+    "financing.amount_mismatch",
+    "registry.duplicate_registration",
+];
+
 /// What the replay recorded about one executed entry.
 struct Executed {
     id: Option<String>,
@@ -730,6 +737,7 @@ impl Harness {
                 distinct.push(id);
             }
         }
+        let fresh = distinct.clone();
         let customer_side = matches!(source, Source::Portal | Source::Cxml | Source::Ubl);
         let slot = self.evidence.entry(invoice.to_string()).or_default();
         if customer_side || slot.is_empty() {
@@ -737,6 +745,20 @@ impl Harness {
         }
         if proven {
             self.keep_proofs(invoice, &records);
+        }
+        // A supplier client verifies what it ingested; a Paid status takes effect only once its evidence is
+        // verified, and the tick settles on it (S01, D-s4-l4e-8).
+        let paid = self.invoices.get(invoice).is_some_and(|i| {
+            matches!(
+                i.truth.status,
+                InvoiceStatus::Paid | InvoiceStatus::PartiallyPaid
+            )
+        });
+        if paid && proven {
+            for id in &fresh {
+                self.call("EvidenceService::verify");
+                self.remote.verify(*id, self.supplier)?;
+            }
         }
         Ok(())
     }
@@ -1555,9 +1577,8 @@ impl Harness {
         out
     }
 
-    fn false_positives(&self) -> u64 {
-        let fraud_subjects: BTreeSet<&String> = self
-            .scenario
+    fn fraud_subjects(&self) -> BTreeSet<&String> {
+        self.scenario
             .behaviors
             .iter()
             .filter_map(|b| match b {
@@ -1570,16 +1591,38 @@ impl Harness {
                 Behavior::Fabricate { handle } => Some(handle),
                 Behavior::Enumerate => None,
             })
-            .collect();
+            .collect()
+    }
+
+    fn false_positives(&self) -> u64 {
+        self.refusals_of_clean_invoices()
+            .filter(|e| {
+                e.code
+                    .as_deref()
+                    .is_some_and(|c| FRAUD_CLASS_CODES.contains(&c))
+            })
+            .count() as u64
+    }
+
+    /// Refusals of offers and registrations on invoices that are no fraud subject.
+    fn refusals_of_clean_invoices(&self) -> impl Iterator<Item = &Executed> {
+        let subjects = self.fraud_subjects();
         self.executed
             .iter()
             .filter(|e| matches!(e.action, "submit_offer" | "register") && e.code.is_some())
-            .filter(|e| {
-                e.invoice
-                    .as_ref()
-                    .is_some_and(|i| !fraud_subjects.contains(i))
-            })
-            .count() as u64
+            .filter(move |e| e.invoice.as_ref().is_some_and(|i| !subjects.contains(i)))
+    }
+
+    /// Refusals of clean invoices that the program terms require and that accuse nobody (stale evidence,
+    /// grade, advance rate, status, concentration; D-s4-l4e-7). Kept out of the frozen report: code and count.
+    pub fn program_term_refusals(&self) -> BTreeMap<String, u64> {
+        let mut out = BTreeMap::new();
+        for e in self.refusals_of_clean_invoices() {
+            if let Some(code) = e.code.as_deref().filter(|c| !FRAUD_CLASS_CODES.contains(c)) {
+                *out.entry(code.to_string()).or_default() += 1;
+            }
+        }
+        out
     }
 
     fn strategy_d(&mut self) -> StrategyReport {

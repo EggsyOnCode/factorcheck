@@ -1,0 +1,58 @@
+schema_version: 1
+id: s05-renumbered-double-sale
+title: "Golden 5, renumbered double sale"
+description: "The supplier sells an invoice to factor A, then re-issues it under a new own invoice number and offers the copy to factor B; the customer reference and purchase order are unchanged, so the tag is the same and the second registration is rejected with registry.duplicate_registration, tree size unchanged (D-04, F2)."
+customers:
+  - { handle: retailer-a, customer_id: E123456789, profile: "retailer-a@3" }
+program:
+  key_epoch: 1
+  terms:
+    eligible_statuses: [approved, scheduled]
+    min_grade: A
+    advance_rate_bp: 8000
+    concentration_limit_bp: 10000
+    remittance_window_business_days: 5
+    evidence_freshness_secs: 86400
+    roll_forward_tolerance_minor: "0"
+factors:
+  - { handle: factor-a, label: "Factor A" }
+  - { handle: factor-b, label: "Factor B" }
+invoices:
+  - handle: inv-1
+    customer: retailer-a
+    customer_ref: "INV-1501"
+    po_no: "PO-1501"
+    supplier_number: "SUP-1501"
+    original_minor: "215075"
+    approved_minor: "215075"
+    status: approved
+    route: portal
+    tls: "1.2"
+  - handle: inv-1r
+    customer: retailer-a
+    customer_ref: "INV-1501"
+    po_no: "PO-1501"
+    supplier_number: "SUP-1501-R"
+    original_minor: "215075"
+    approved_minor: "215075"
+    status: approved
+    route: portal
+    tls: "1.2"
+supplier_behavior:
+  - { kind: renumber, invoice: inv-1r, supplier_number: "SUP-1501-R" }
+timeline:
+  - { at: "2026-03-02T10:00:00Z", actor: supplier, action: ingest, id: ing-1, args: { invoice: inv-1, source: portal }, expect: { ok: true } }
+  - { at: "2026-03-02T10:01:00Z", actor: supplier, action: ingest, id: ing-1r, args: { invoice: inv-1r, source: portal }, expect: { ok: true } }
+  - { at: "2026-03-02T10:05:00Z", actor: factor-a, action: submit_offer, id: offer-a, args: { invoice: inv-1, factor: factor-a, face_minor: "215075", advance_minor: "172060" }, expect: { ok: true } }
+  - { at: "2026-03-02T10:06:00Z", actor: factor-b, action: submit_offer, id: offer-b, args: { invoice: inv-1r, factor: factor-b, face_minor: "215075", advance_minor: "172060" }, expect: { ok: true } }
+  - { at: "2026-03-02T10:10:00Z", actor: factor-a, action: register, id: reg-a, args: { offer: offer-a }, expect: { ok: true } }
+  - { at: "2026-03-02T10:11:00Z", actor: factor-b, action: register, id: reg-b, args: { offer: offer-b }, expect: { error: "registry.duplicate_registration" } }
+expect:
+  tree_size_unchanged_after: [reg-b]
+  alerts:
+    - { kind: duplicate_detected, recipient: factor-a }
+    - { kind: duplicate_detected, recipient: factor-b }
+    - { kind: duplicate_detected, recipient: supplier }
+  purchase_states: { offer-a: registered, offer-b: rejected }
+  detection:
+    - { fraud: F2, point: before_funding }

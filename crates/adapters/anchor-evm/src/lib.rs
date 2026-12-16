@@ -57,6 +57,8 @@ pub struct EvmAnchor {
 impl EvmAnchor {
     /// Connects and verifies chain id and contract code.
     pub fn connect(cfg: AnchorEvmConfig) -> Result<EvmAnchor, PortError> {
+        // reqwest is built without a rustls provider (D-s5-l5a-8); install ring unless the process already chose one.
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()

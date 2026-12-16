@@ -320,3 +320,6 @@ impl Report {
         &self.scenario
     }
 }
+
+#[cfg(test)]
+mod tests;

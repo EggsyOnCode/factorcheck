@@ -12,7 +12,10 @@ fn nfr_11_full_config_is_the_nfr_11_case_with_a_realistic_spread() {
         "reconciliation over 100 000 purchases"
     );
     assert!(c.recon_factors >= 3, "several factors");
-    assert!(c.recon_suppliers >= 10, "several suppliers");
+    assert_eq!(
+        c.recon_suppliers, 1,
+        "NFR-11: ONE reconciliation run over 100 000 purchases, not summed runs"
+    );
     assert!(c.recon_customers >= 50, "many customers");
     assert!(c.offer_samples >= 200, "p99 needs at least 200 samples");
     assert!(c.round_samples >= 200, "p99 needs at least 200 samples");

@@ -115,6 +115,19 @@ impl Server {
         })
     }
 
+    /// Serves the same routes over TLS 1.2 (or the versions `tls.mode` names) with a session token: every
+    /// `/documents` route answers 401 `{"error":"unauthorized"}` unless the request carries
+    /// `Authorization: Bearer <token>` or a `Cookie` header with a `session=<token>` pair; `/health` stays open;
+    /// the token is never echoed (L4cxml, D-s4-l4cxml-4). Test-author scaffold.
+    pub fn start_tls(
+        config: Config,
+        tls: factorcheck_mock_portal::Tls,
+        token: String,
+    ) -> std::io::Result<Server> {
+        let _ = (config, tls, token);
+        todo!("L4cxml: authenticated TLS mock cXML network")
+    }
+
     /// The bound address.
     pub fn addr(&self) -> SocketAddr {
         self.listener.addr()

@@ -13,3 +13,8 @@ sha2 = "0.10"
 
 [dev-dependencies]
 proptest = "1"
+# L4cxml tests: the real notary, the real zkTLS prover and the TLS mock cXML network.
+factorcheck-zktls = { path = "../zktls" }
+factorcheck-notary = { path = "../../../services/notary" }
+factorcheck-mock-portal = { path = "../../../services/mock-portal" }
+factorcheck-mock-cxml-network = { path = "../../../services/mock-cxml-network" }

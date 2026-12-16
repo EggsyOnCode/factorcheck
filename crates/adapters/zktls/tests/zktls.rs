@@ -12,6 +12,8 @@
 
 #[path = "zktls/common.rs"]
 mod common;
+#[path = "zktls/cxml_support.rs"]
+mod cxml_support;
 #[path = "zktls/fr_zk_01.rs"]
 mod fr_zk_01;
 #[path = "zktls/fr_zk_02.rs"]
@@ -22,6 +24,8 @@ mod fr_zk_03;
 mod fr_zk_04;
 #[path = "zktls/fr_zk_05.rs"]
 mod fr_zk_05;
+#[path = "zktls/fr_zk_cxml.rs"]
+mod fr_zk_cxml;
 #[path = "zktls/jsonpath.rs"]
 mod jsonpath;
 #[path = "zktls/l4tidy_forge.rs"]

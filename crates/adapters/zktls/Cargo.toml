@@ -24,6 +24,7 @@ factorcheck-domain = { path = "../../domain" }
 factorcheck-ports = { path = "../../ports" }
 factorcheck-notary = { path = "../../../services/notary" }
 factorcheck-mock-portal = { path = "../../../services/mock-portal" }
+factorcheck-mock-cxml-network = { path = "../../../services/mock-cxml-network" }
 ed25519-dalek = "2"
 proptest = "1"
 sha2 = "0.10"

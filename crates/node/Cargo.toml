@@ -49,6 +49,8 @@ factorcheck-http = { path = "../adapters/http" }
 factorcheck-src-portal = { path = "../adapters/src-portal" }
 factorcheck-notary = { path = "../../services/notary" }
 factorcheck-mock-portal = { path = "../../services/mock-portal" }
+factorcheck-mock-cxml-network = { path = "../../services/mock-cxml-network" }
+factorcheck-src-cxml = { path = "../adapters/src-cxml" }
 factorcheck-operator = { path = "../../services/operator", features = ["dev-dealer"] }
 ed25519-dalek = "2"
 proptest = "1"

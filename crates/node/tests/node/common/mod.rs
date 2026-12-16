@@ -524,6 +524,8 @@ pub struct Opts {
     pub seed: u8,
     /// Extra YAML lines appended at the top level.
     pub extra: String,
+    /// Extra YAML lines appended inside `core:` (two-space indent), for example `  anchor: {...}` (lane l5b).
+    pub core_extra: String,
     /// Directory of adapter YAML files; `None` uses the shipped `config/adapters` (lane l4nodetests: lets a test
     /// give the verifier another host or another field map than the evidence was made with).
     pub adapters_dir: Option<PathBuf>,
@@ -540,6 +542,7 @@ impl Opts {
             notary_key: Some(hex(env().notary_key.as_bytes())),
             seed: 1,
             extra: String::new(),
+            core_extra: String::new(),
             adapters_dir: None,
         }
     }
@@ -585,6 +588,7 @@ pub fn config_yaml(opts: &Opts, dir: &Path) -> String {
         "core:\n  features: {{ dev_dealer: {}, accept_simulated_enclave: {} }}\n",
         opts.dev_dealer_flag, opts.accept_simulated
     ));
+    y.push_str(&opts.core_extra);
     y.push_str(&format!(
         "adapters_dir: {}\nnormalization_dir: {}\n",
         opts.adapters_dir

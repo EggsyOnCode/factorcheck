@@ -4,6 +4,7 @@
 //! loopback HTTP with the voprf client, the simulated enclave with real HPKE, the zkTLS presentation verifier
 //! and the portal source adapter. Only the clock, the factor signers and the RNG seed are injected.
 
+mod anchor_chain;
 mod common;
 mod fr_api_01_node_config;
 mod fr_api_01_node_idempotency;
@@ -14,6 +15,9 @@ mod fr_rec_03_node_enclave;
 mod fr_reg_01_node;
 mod fr_reg_02_node;
 mod fr_reg_05_node;
+mod fr_reg_09_node_anchor;
+mod fr_reg_09_node_anchor_config;
+mod fr_reg_09_node_cosign_http;
 mod fr_src_02_node_source_type;
 mod fr_zk_03_node_facts;
 mod fr_zk_03_node_verify;

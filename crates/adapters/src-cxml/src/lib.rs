@@ -6,7 +6,12 @@
 //! so `paid_status_reported` is false (FR-SRC-04, D-47).
 
 mod fields;
+mod network;
 mod xml;
+
+pub use network::{
+    CxmlNetworkAdapter, CxmlNetworkConfig, CxmlNetworkRuntime, CxmlPresentationVerifier,
+};
 
 use factorcheck_domain::shared::{
     CustomerId, CustomerInvoiceRef, Date, EvidenceMethod, HexBytes, Instant, InvoiceStatus, Money,

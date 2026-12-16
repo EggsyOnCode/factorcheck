@@ -32,6 +32,9 @@ use factorcheck_ports::{
     Signer, SourceAdapter, SourceError, SourceRecord, TagLogStore,
 };
 use factorcheck_simenclave::SimEnclave;
+use factorcheck_src_cxml::{
+    CxmlNetworkAdapter, CxmlNetworkConfig, CxmlNetworkRuntime, CxmlPresentationVerifier,
+};
 use factorcheck_src_portal::{PortalAdapter, PortalConfig, PortalRuntime};
 use factorcheck_taglog::MemTagLog;
 use factorcheck_voprf_client::{derive_tag, Intent, OperatorEndpoint, TagError};
@@ -88,9 +91,16 @@ pub struct NodeStatus {
 }
 
 /// A source adapter's configuration; the adapter is built per fetch because it owns a boxed clock.
-struct Source {
-    config: PortalConfig,
-    runtime: PortalRuntime,
+enum Source {
+    Portal {
+        config: PortalConfig,
+        runtime: PortalRuntime,
+    },
+    /// A `kind: cxml_network` source (D-s4-l4cxml-9).
+    Cxml {
+        config: CxmlNetworkConfig,
+        runtime: CxmlNetworkRuntime,
+    },
 }
 
 /// The background scheduler thread and the channel that stops it.
@@ -212,12 +222,58 @@ fn sources(
     };
     let adapters = PortalConfig::load_dir(&resolve(base, adapters_dir))
         .map_err(|e| NodeError::Source(format!("adapters_dir: {}", e.code())))?;
+    // cXML network files live under `<adapters_dir>/cxml/`; a node without that directory behaves as before.
+    let cxml_dir = resolve(base, adapters_dir).join("cxml");
+    let cxml_adapters = if cxml_dir.is_dir() {
+        CxmlNetworkConfig::load_dir(&cxml_dir)
+            .map_err(|e| NodeError::Source(format!("adapters_dir/cxml: {}", e.code())))?
+    } else {
+        Vec::new()
+    };
     let profiles = config
         .normalization_dir
         .as_deref()
         .map(|d| resolve(base, d))
         .ok_or_else(|| config_error("normalization_dir", "required when sources are configured"));
     for source in &config.sources {
+        if let Some(network) = cxml_adapters
+            .iter()
+            .find(|a| a.adapter.as_str() == source.adapter)
+        {
+            let customer = network
+                .resolve_customer(profiles.as_ref().map_err(Clone::clone)?)
+                .map_err(|e| NodeError::Source(format!("normalization profile: {}", e.code())))?;
+            let runtime = CxmlNetworkRuntime {
+                customer,
+                server_addr: source.server_addr,
+                credentials: credentials(&source.credentials_env)?,
+                freshness,
+                notary_addr: config
+                    .notary_addr
+                    .ok_or_else(|| config_error("zktls.notary_addr", "required"))?,
+                notary_key,
+                trusted_root_pem: roots.to_string(),
+            };
+            routes.insert(
+                source.adapter.clone(),
+                Route {
+                    verifier: Box::new(CxmlPresentationVerifier::new(customer, roots)),
+                    host: network.host.clone(),
+                    fields: Vec::new(),
+                    source_type: SourceType::CustomerNetwork,
+                    paid_status_reported: network.paid_status_reported,
+                    accepts_unproven: true,
+                },
+            );
+            sources.insert(
+                source.adapter.clone(),
+                Source::Cxml {
+                    config: network.clone(),
+                    runtime,
+                },
+            );
+            continue;
+        }
         let portal = adapters
             .iter()
             .find(|a| a.adapter.as_str() == source.adapter)
@@ -242,16 +298,20 @@ fn sources(
         routes.insert(
             source.adapter.clone(),
             Route {
-                verifier: PresentationVerifier::new(portal.fact_mapping(customer, currency), roots),
+                verifier: Box::new(PresentationVerifier::new(
+                    portal.fact_mapping(customer, currency),
+                    roots,
+                )),
                 host: portal.host.clone(),
                 fields: portal.fields.keys().cloned().collect(),
                 source_type: SourceType::CustomerPortal,
                 paid_status_reported: portal.paid_status_reported,
+                accepts_unproven: false,
             },
         );
         sources.insert(
             source.adapter.clone(),
-            Source {
+            Source::Portal {
                 config: portal.clone(),
                 runtime,
             },
@@ -609,12 +669,20 @@ impl Node {
             .sources
             .get(scope.source_id.as_str())
             .ok_or(SourceError::ConfigInvalid)?;
-        PortalAdapter::new(
-            source.config.clone(),
-            source.runtime.clone(),
-            Box::new(self.clock.clone()),
-        )
-        .fetch(scope)
+        match source {
+            Source::Portal { config, runtime } => PortalAdapter::new(
+                config.clone(),
+                runtime.clone(),
+                Box::new(self.clock.clone()),
+            )
+            .fetch(scope),
+            Source::Cxml { config, runtime } => CxmlNetworkAdapter::new(
+                config.clone(),
+                runtime.clone(),
+                Box::new(self.clock.clone()),
+            )
+            .fetch(scope),
+        }
     }
 
     /// Names of the configured sources, sorted.

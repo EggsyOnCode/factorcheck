@@ -10,7 +10,7 @@ use factorcheck_domain::reconciliation::{
 };
 use factorcheck_domain::shared::{
     CustomerId, Ed25519PublicKey, EvidenceMethod, FreshnessLimit, Instant, InvoiceKey, KeyEpoch,
-    SourceType,
+    ProofRef, SourceType,
 };
 use factorcheck_enclave::{OperatorProxy, ProxyError, RunIntent};
 use factorcheck_enclave_host::attestation::{
@@ -22,14 +22,14 @@ use factorcheck_ports::{
     VerifiedAttestation, VerifiedFacts, VerifyError,
 };
 use factorcheck_voprf_threshold::ShareEvaluation;
-use factorcheck_zktls::PresentationVerifier;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 /// What one configured source needs to be verified: its zkTLS verifier and the expectations the application
 /// does not know (host and disclosed field names come from the adapter YAML).
 pub(crate) struct Route {
-    pub verifier: PresentationVerifier,
+    pub verifier: Box<dyn EvidenceVerifier + Send + Sync>,
     pub host: String,
     pub fields: Vec<String>,
     /// The source type of this source, from configuration (D-s4-l4enclavefacts-3): a claim of another type
@@ -37,6 +37,9 @@ pub(crate) struct Route {
     pub source_type: SourceType,
     /// Whether the source reports payment at all (D-47), from the adapter configuration.
     pub paid_status_reported: bool,
+    /// A cXML network source also takes the same message with no presentation (`Unverified`, grade B,
+    /// D-s4-l4cxml-9): nothing is proven, so no fact is taken from it; the grade is the domain's.
+    pub accepts_unproven: bool,
 }
 
 /// An `EvidenceVerifier` that completes the `Expectation` per source (D-s4-l4node-5): the host, the field
@@ -53,8 +56,9 @@ impl EvidenceVerifier for RoutedVerifier {
         proof: &ProofBlob,
         expect: &Expectation,
     ) -> Result<VerifiedFacts, VerifyError> {
+        let unproven = proof.method == EvidenceMethod::Unverified;
         // Signed messages have no verifier yet (SRS 7.2); they fail until one exists.
-        if proof.method != EvidenceMethod::ZkTlsPresentation {
+        if proof.method != EvidenceMethod::ZkTlsPresentation && !unproven {
             return Err(VerifyError::MalformedProof);
         }
         let route = self
@@ -63,6 +67,17 @@ impl EvidenceVerifier for RoutedVerifier {
             .ok_or(VerifyError::ServerNameMismatch)?;
         if expect.source_type != route.source_type {
             return Err(VerifyError::ServerNameMismatch);
+        }
+        if unproven {
+            if !route.accepts_unproven {
+                return Err(VerifyError::MalformedProof);
+            }
+            return Ok(VerifiedFacts {
+                facts: Vec::new(),
+                captured_at: expect.now,
+                method: EvidenceMethod::Unverified,
+                proof_ref: ProofRef::from_bytes(Sha256::digest(&proof.bytes).into()),
+            });
         }
         let completed = Expectation {
             expected_host: Some(route.host.clone()),

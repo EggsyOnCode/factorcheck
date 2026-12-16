@@ -6,7 +6,7 @@
 //! Nothing here reads a clock or the environment, and all arithmetic is integer (NFR-03).
 
 use super::{Report, StrategyReport};
-use crate::runner::Harness;
+use crate::runner::{Harness, I8Fact, ProbeResult};
 use crate::scenario::Scenario;
 use crate::strategies::b::Enumeration;
 use crate::strategies::{a, b, c};
@@ -52,8 +52,15 @@ struct Result {
     invoices: u64,
     funded_invoices: u64,
     enumeration: Enumeration,
-    /// `(attempted, evaluated)` of the first probe of the replay against the real operators.
-    probe: (u64, u64),
+    /// The first probe of the replay against the real operators (D-s6-l6d-1), when the scenario has one.
+    probe: Option<ProbeResult>,
+    /// Strategy A's audit odds over all samples (D-s6-l6d-2).
+    visible_by_invoice: Vec<u64>,
+    injected_frauds: u64,
+    /// The two sides of I8 per run and customer of the replay.
+    i8: Vec<I8Fact>,
+    /// Customer handle of the invoice carrying each F3 that D did not detect.
+    missed_f3_customers: Vec<String>,
 }
 
 /// The generated files: the report text and `(scenario id, canonical JSON)` per scenario.
@@ -77,10 +84,8 @@ fn run_scenario(root: &Path, id: &'static str) -> std::result::Result<Result, St
     let scenario = Scenario::from_yaml(&yaml).map_err(|e| format!("{id}: {e:?}"))?;
     let mut harness = Harness::new(&scenario).map_err(|e| format!("{id}: {e:?}"))?;
     let replay = harness.run().map_err(|e| format!("{id}: {e:?}"))?;
-    let probe = harness
-        .probe_results()
-        .first()
-        .map_or((0, 0), |p| (p.attempted, p.evaluated));
+    let probe = harness.probe_results().first().cloned();
+    let i8 = harness.i8_facts().to_vec();
     let run_a = a::run(&scenario).map_err(|e| format!("{id}: strategy A: {e:?}"))?;
     let run_b = b::run(&scenario).map_err(|e| format!("{id}: strategy B: {e:?}"))?;
     let run_c = c::run(&scenario).map_err(|e| format!("{id}: strategy C: {e:?}"))?;
@@ -90,6 +95,13 @@ fn run_scenario(root: &Path, id: &'static str) -> std::result::Result<Result, St
         .iter()
         .filter(|x| x.within_horizon)
         .count() as u64;
+    let missed_f3_customers = replay.strategies[0]
+        .detections
+        .iter()
+        .filter(|d| d.fraud == "F3" && d.point == "undetected")
+        .filter_map(|d| scenario.invoices.iter().find(|i| i.handle == d.subject))
+        .map(|i| i.customer.clone())
+        .collect();
     let mut strategies = vec![run_a.report, run_b.report, run_c.report];
     strategies.extend(replay.strategies);
     Ok(Result {
@@ -106,6 +118,10 @@ fn run_scenario(root: &Path, id: &'static str) -> std::result::Result<Result, St
         funded_invoices: run_a.extras.funded_invoices,
         enumeration: run_b.extras.enumeration,
         probe,
+        visible_by_invoice: run_a.extras.visible_by_invoice,
+        injected_frauds: run_a.extras.injected_frauds,
+        i8,
+        missed_f3_customers,
     })
 }
 
@@ -274,14 +290,83 @@ fn enumeration_table(r: &Result) -> String {
         e.victims.to_string(),
         e.success_bp.to_string(),
     ]));
-    out.push_str(&row(&[
-        "D_factorcheck".to_string(),
-        r.probe.0.to_string(),
-        r.probe.1.to_string(),
-        "0".to_string(),
-        e.victims.to_string(),
-        "0".to_string(),
-    ]));
+    if let Some(p) = &r.probe {
+        out.push_str(&row(&[
+            "D_factorcheck".to_string(),
+            p.attempted.to_string(),
+            p.evaluated.to_string(),
+            p.recovered.to_string(),
+            p.victims.to_string(),
+            p.success_bp.to_string(),
+        ]));
+    }
+    out
+}
+
+/// The scenario 11 text: the measured recoveries of B and D, where the first victim key lies in the shared
+/// candidate list, and what the operators' quota does and does not do (D-s6-l6d-1). Every number is computed.
+fn enumeration_text(r: &Result) -> String {
+    let e = &r.enumeration;
+    let Some(p) = &r.probe else {
+        return String::new();
+    };
+    let n = e.candidates_tried;
+    // The quota as measured: the operators evaluated this many guesses within one replayed hour and refused the
+    // rest.
+    let quota = p.evaluated.max(1);
+    let hours = |count: u64, factors: u64| count.div_ceil(quota * factors);
+    let plural = |h: u64| if h == 1 { "hour" } else { "hours" };
+    let mut out = format!(
+        "In scenario 11 a factor tries to learn other factors' invoice keys by guessing. Against the salted-hash \
+registry (B) the guesses are checked offline against the registry; against FactorCheck (D) every guess has to be \
+evaluated by the operators, which refuse beyond a quota. Both attackers use the same candidate list in the same \
+order, and D's guesses go through the real operators and are looked up in the real public tag log. B recovered {} \
+of {} victim keys; D recovered {} of {} victim keys.\n\n{}\n",
+        e.recovered,
+        e.victims,
+        p.recovered,
+        p.victims,
+        enumeration_table(r)
+    );
+    let Some(&first) = e.victim_positions.first() else {
+        out.push_str(
+            "The candidate list holds no victim key, so neither attacker can recover one here.\n",
+        );
+        return out;
+    };
+    let _ = write!(
+        out,
+        "The quota slows guessing and does not stop it. The operators evaluated {quota} of the {} guesses in one hour \
+and refused the rest, a quota of {quota} evaluations per hour. The first victim key lies at position {first} of \
+{n} candidates, so a patient single factor would reach it in quota hour {} and the whole list takes {} {}. \
+Several colluding factors multiply the rate: with 2 colluding factors the whole list takes {} {}, and with 10 \
+colluding factors the whole list takes {} {}.\n\n",
+        p.attempted,
+        hours(first, 1),
+        hours(n, 1),
+        plural(hours(n, 1)),
+        hours(n, 2),
+        plural(hours(n, 2)),
+        hours(n, 10),
+        plural(hours(n, 10)),
+    );
+    if let Some(closest) = e.closest_first_position {
+        let _ = write!(
+            out,
+            "An attacker who tries the nearest candidates first could need far fewer guesses: in a closest-first order \
+the first victim key would be at position {closest}, ordered by distance to the centre of the window with ties \
+resolved in the attacker's favour.\n\n"
+        );
+    }
+    out.push_str(
+        "The window of candidates is centred on the ordinals the attacker has seen. This attacker has no invoice of \
+its own, so the window is centred using the supplier's schedule (D-s6-l6a-20), which is generous to the attacker \
+for B and D alike.\n\n\
+The two attacks differ in kind. B is offline, unlimited and unseen: the attacker holds the salt, tries every \
+candidate on its own machine, and nobody can see or count the guesses. D is online and bounded per hour: every \
+guess is an evaluation at the operators, counted by the operators, who refuse past the quota. A guess that is right within the quota still tells the attacker that the key is registered, so the quota \
+raises the cost of guessing and gives a chance to notice it; it does not make a guessable reference safe.\n",
+    );
     out
 }
 
@@ -301,6 +386,115 @@ fn d_late_detections(results: &[&Result]) -> (u64, u64) {
         }
     }
     (before, at)
+}
+
+fn charts_section(goldens: &[&Result]) -> String {
+    let sums: Vec<Summary> = (0..4).map(|i| summarize(goldens, i)).collect();
+    let detected: Vec<i128> = sums.iter().map(|s| i128::from(s.detected())).collect();
+    let money: Vec<i128> = sums.iter().map(|s| s.money_against_bad).collect();
+    let mut out = String::from(
+        "The charts show the same numbers as the overall comparison table, summed over the 13 golden scenarios. \
+Each chart is followed by a table with its values.\n\n",
+    );
+    for (title, label, values, column) in [
+        (
+            "Injected frauds detected per strategy over the 13 golden scenarios",
+            "frauds detected",
+            &detected,
+            "injected frauds detected",
+        ),
+        (
+            "Money advanced against bad invoices per strategy over the 13 golden scenarios",
+            "minor units",
+            &money,
+            "money advanced against bad invoices (minor)",
+        ),
+    ] {
+        let max = values.iter().copied().max().unwrap_or(0).max(1);
+        let names: Vec<String> = STRATEGIES.iter().map(|n| format!("\"{n}\"")).collect();
+        let bars: Vec<String> = values.iter().map(i128::to_string).collect();
+        let _ = writeln!(out, "```mermaid\nxychart-beta\n    title \"{title}\"");
+        let _ = writeln!(out, "    x-axis [{}]", names.join(", "));
+        let _ = writeln!(out, "    y-axis \"{label}\" 0 --> {max}");
+        let _ = writeln!(out, "    bar [{}]\n```\n", bars.join(", "));
+        out.push_str(&row(&["strategy".to_string(), column.to_string()]));
+        out.push_str(&separator(2));
+        for (name, v) in STRATEGIES.iter().zip(values) {
+            out.push_str(&row(&[(*name).to_string(), v.to_string()]));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// `C(n, k)` with checked arithmetic.
+fn binomial(n: u64, k: u64) -> Option<u128> {
+    if k > n {
+        return Some(0);
+    }
+    let k = k.min(n - k);
+    let mut c: u128 = 1;
+    for i in 0..u128::from(k) {
+        c = c.checked_mul(u128::from(n) - i)? / (i + 1);
+    }
+    Some(c)
+}
+
+fn gcd(a: u128, b: u128) -> u128 {
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
+}
+
+/// The exact odds of strategy A's audit sample over ALL samples of the same size (D-s6-l6d-2).
+fn audit_odds(x: &Result) -> Option<String> {
+    let n = x.visible_by_invoice.len() as u64;
+    let k = x.audits_total;
+    let injected = u128::from(x.injected_frauds);
+    let visible: u128 = x.visible_by_invoice.iter().map(|v| u128::from(*v)).sum();
+    let carrying = x.visible_by_invoice.iter().filter(|v| **v > 0).count() as u64;
+    let samples = binomial(n, k)?;
+    let with_catch = samples - binomial(n - carrying, k)?;
+    let found_sum = visible.checked_mul(binomial(n.checked_sub(1)?, k.checked_sub(1)?)?)?;
+    let g = gcd(found_sum, samples).max(1);
+    let (num, den) = (found_sum / g, samples / g);
+    let bp = |a: u128, b: u128| (10_000 * a).checked_div(b).unwrap_or(0);
+    Some(format!(
+        "Over every possible sample, not only the one drawn: an audit could see {visible} of {injected} injected \
+frauds at all (a double sale, for example, is not visible to a field audit); of the {samples} possible samples of \
+{k} of {n} invoices, {with_catch} find at least one fraud ({} basis points), and the expected number found is \
+{num}/{den} ({} basis points of the {injected} injected frauds). The sample above is one of these samples, so \
+its result is partly luck.\n",
+        bp(with_catch, samples),
+        bp(num, den * injected),
+    ))
+}
+
+/// The sentence that explains why D misses an F3, tied to the I8 facts of the replay (FR-BL-06).
+fn f3_sentence(x: &Result, found: u64, injected: u64) -> String {
+    let fact = x
+        .missed_f3_customers
+        .first()
+        .and_then(|c| x.i8.iter().rev().find(|f| &f.customer == c));
+    let Some(f) = fact else {
+        return format!(
+            "\nFactorCheck detected {found} of {injected} F3 frauds here. The result is included although it is \
+unflattering for D.\n"
+        );
+    };
+    let verdict = if f.outstanding_minor <= f.approved_unpaid_minor {
+        "so the customer's total stayed within the approved unpaid amount and the aggregate over-advance check (I8) \
+raised no alert, while the dilution of one invoice is only visible against that invoice"
+    } else {
+        "so the aggregate over-advance check (I8) was exceeded for that customer"
+    };
+    format!(
+        "\nFactorCheck detected {found} of {injected} F3 frauds here. In {} the factor-side outstanding of {} was \
+{} minor units against {} approved unpaid, {verdict}. The result is included although it is unflattering for D.\n",
+        f.run, f.customer, f.outstanding_minor, f.approved_unpaid_minor
+    )
 }
 
 const INTRO: &str = "This report compares four ways of stopping a supplier from financing the same invoice, or a false \
@@ -327,7 +521,7 @@ deterministic models run on the same loaded scenario, defined in docs/decisions.
 D-s6-l6a-21 for the baselines). Runs are deterministic: no clock, no randomness and no floating point is used, so \
 two runs give byte-identical files.\n\n\
 The scenarios were written to exercise the frauds, so the counts below show whether each mechanism can catch a \
-given fraud, not how often frauds happen or how often each mechanism would catch them in the real-world. A \
+given fraud, not how often frauds happen or how often each mechanism would catch them in the real world. A \
 fraud counts as detected at the first point where a strategy caught it: before funding, at reconciliation, or \
 after default. Money is in minor units and summed as integers. The D part of every golden is unchanged from the \
 M8 goldens (D-21); the four-strategy results are stored beside them in testdata/scenarios/comparison.\n\n\
@@ -374,14 +568,12 @@ finds a fraud when a sampled invoice carries one.",
         a.detected(),
         a.injected()
     );
+    if let Some(odds) = audit_odds(x01) {
+        out.push('\n');
+        out.push_str(&odds);
+    }
     if f3.0 < f3.1 {
-        let _ = writeln!(
-            out,
-            "\nFactorCheck detected {} of {} F3 frauds here: the over-advance check is made per customer in aggregate, \
-so a dilution that leaves the customer's total within the advance limit is not seen. The result is included \
-although it is unflattering for D.",
-            f3.0, f3.1
-        );
+        out.push_str(&f3_sentence(x01, f3.0, f3.1));
     } else {
         let _ = writeln!(
             out,
@@ -437,21 +629,16 @@ fn render(results: &[Result]) -> String {
         headlines(&goldens)
     );
     let _ = write!(out, "## Audit horizon\n\n{}\n", horizon_section(&goldens));
+    let _ = write!(out, "## Charts\n\n{}", charts_section(&goldens));
     let _ = write!(
         out,
         "## Per-scenario results\n\n{}\n",
         per_scenario_table(&goldens)
     );
-    let e = &s11.enumeration;
     let _ = write!(
         out,
-        "## Scenario 11: enumeration attempt\n\nIn scenario 11 a factor tries to learn other factors' invoice keys by \
-guessing. Against the salted-hash registry (B) the guesses are checked offline against the registry; against \
-FactorCheck (D) every guess has to be evaluated by the operators, which refuse beyond a quota. B recovered {} of \
-{} victim keys; D recovered none.\n\n{}\n",
-        e.recovered,
-        e.victims,
-        enumeration_table(s11)
+        "## Scenario 11: enumeration attempt\n\n{}\n",
+        enumeration_text(s11)
     );
     let _ = write!(
         out,

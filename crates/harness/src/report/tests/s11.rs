@@ -1,25 +1,11 @@
 //! S11: the enumeration attempt. Scenario 11 gets its baseline columns; the measured enumeration success of the
-//! salted-hash registry (B) is stated against zero for FactorCheck (D).
+//! salted-hash registry (B) is stated against the measured recovery of the FactorCheck probe (D, L6d: the same
+//! candidate list in the same order, tags derived through the real operators, looked up in the real tag log).
 
 use super::common::*;
-use crate::runner::Harness;
 use crate::strategies::b;
-use std::sync::OnceLock;
 
 const S11: &str = "s11-enumeration-attempt";
-
-/// `(attempted, evaluated)` of the probe of scenario 11 against the real operators, from one replay.
-fn d_probe() -> (u64, u64) {
-    static PROBE: OnceLock<(u64, u64)> = OnceLock::new();
-    *PROBE.get_or_init(|| {
-        let scenario = load(S11);
-        let mut harness = Harness::new(&scenario).expect("world builds");
-        harness.run().expect("scenario 11 replays");
-        let results = harness.probe_results();
-        assert_eq!(results.len(), 1, "one probe entry");
-        (results[0].attempted, results[0].evaluated)
-    })
-}
 
 #[test]
 fn s11_comparison_golden_has_baseline_columns_with_identical_inputs() {
@@ -83,15 +69,19 @@ fn s11_b_row_is_the_measured_enumeration_of_the_strategy_run() {
 }
 
 #[test]
-fn s11_d_row_recovers_nothing_and_the_operators_evaluated_only_their_quota() {
-    let (attempted, evaluated) = d_probe();
-    assert_eq!(attempted, 10_000);
-    assert!(evaluated < attempted, "the quota refused guesses");
-    let victims = b::run(&load(S11))
-        .expect("B runs")
-        .extras
-        .enumeration
-        .victims;
+fn s11_d_row_is_the_measured_probe_of_the_operators() {
+    let p = s11_probe();
+    assert_eq!(p.attempted, 10_000);
+    assert!(p.evaluated < p.attempted, "the quota refused guesses");
+    let e = b::run(&load(S11)).expect("B runs").extras.enumeration;
+    assert_eq!(p.victims, e.victims, "same victims as B (D-s6-l6a-10)");
+    // Recovered is what the evaluated prefix of the shared list reaches, not a literal.
+    let reached = e
+        .victim_positions
+        .iter()
+        .filter(|pos| **pos <= p.evaluated)
+        .count() as u64;
+    assert_eq!(p.recovered, reached);
     let table = single_table(
         &section(&report_md(), "Scenario 11: enumeration attempt"),
         "scenario 11",
@@ -100,13 +90,22 @@ fn s11_d_row_recovers_nothing_and_the_operators_evaluated_only_their_quota() {
         table.rows[1],
         vec![
             "D_factorcheck".to_string(),
-            attempted.to_string(),
-            evaluated.to_string(),
-            "0".to_string(),
-            victims.to_string(),
-            "0".to_string(),
+            p.attempted.to_string(),
+            p.evaluated.to_string(),
+            p.recovered.to_string(),
+            p.victims.to_string(),
+            p.success_bp.to_string(),
         ]
     );
+}
+
+#[test]
+fn s11_the_probe_of_scenario_11_does_not_reach_the_victim_within_the_quota() {
+    // Reported as measured: the victim key is at position 5051 of the shared list and the operators evaluated
+    // the first 1000 guesses only, so D recovers 0 of 1 here, by measurement and not by construction.
+    let p = s11_probe();
+    assert_eq!((p.attempted, p.evaluated), (10_000, 1000));
+    assert_eq!((p.recovered, p.victims, p.success_bp), (0, 1, 0));
 }
 
 #[test]

@@ -6,6 +6,10 @@
 
 mod common;
 mod fr_bl_04;
+mod fr_bl_05_odds;
+mod fr_bl_06_charts;
 mod fr_bl_06_goldens;
 mod fr_bl_06_report;
+mod fr_bl_06_text;
 mod s11;
+mod s11_text;

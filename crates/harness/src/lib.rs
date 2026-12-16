@@ -16,5 +16,5 @@ mod support;
 mod world;
 
 pub use report::Report;
-pub use runner::{run_scenario, run_yaml, Harness, HarnessError, ProbeResult};
+pub use runner::{run_scenario, run_yaml, Harness, HarnessError, I8Fact, ProbeResult};
 pub use scenario::{Scenario, ScenarioError, ScenarioErrorKind};

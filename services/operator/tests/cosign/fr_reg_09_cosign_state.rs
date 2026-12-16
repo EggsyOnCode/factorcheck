@@ -108,6 +108,6 @@ fn fr_reg_09_state_a_state_for_another_chain_or_contract_is_not_reused() {
     }
     let key = factorcheck_operator::AnchorKey::from_hex(KEY_1).expect("key");
     let other_chain =
-        factorcheck_operator::AnchorSigner::open(1, CONTRACT, key, log.clone(), &path);
+        factorcheck_operator::AnchorSigner::open(1, CONTRACT, key, log.clone(), log.chain(), &path);
     assert_eq!(other_chain.err(), Some(PortError::Integrity));
 }

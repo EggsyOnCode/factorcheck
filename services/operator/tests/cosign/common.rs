@@ -12,8 +12,8 @@ use factorcheck_operator::dealer::deal_2_of_3;
 use factorcheck_operator::http::{handle, HttpResponse};
 use factorcheck_operator::{AnchorKey, AnchorSigner, Operator, OperatorConfig};
 use factorcheck_ports::{
-    AttestationDoc, AttestationVerifier, Clock, ParticipantKeys, PortError, TagLogStore,
-    VerifiedAttestation, VerifyError,
+    Anchor, AnchorSignature, AttestationDoc, AttestationVerifier, Clock, ParticipantKeys,
+    PortError, SignedAnchor, TagLogStore, TxRef, VerifiedAttestation, VerifyError,
 };
 use factorcheck_taglog::MemTagLog;
 use k256::ecdsa::{RecoveryId, Signature, VerifyingKey};
@@ -21,7 +21,7 @@ use rand_core::OsRng;
 use serde_json::{json, Value};
 use sha3::{Digest, Keccak256};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub const CHAIN_ID: u64 = 31337;
@@ -33,6 +33,10 @@ pub const ADDRESS_1: [u8; 20] = [
     0x70, 0x99, 0x79, 0x70, 0xC5, 0x18, 0x12, 0xdc, 0x3A, 0x01, 0x0C, 0x7d, 0x01, 0xb5, 0x0e, 0x0d,
     0x17, 0xdc, 0x79, 0xC8,
 ];
+
+/// PUBLIC Anvil keys, accounts 2 and 3 (the other two operators of a node).
+pub const KEY_2: &str = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a";
+pub const KEY_3: &str = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6";
 
 pub fn program() -> ProgramId {
     ProgramId::from_bytes([7; 32])
@@ -127,12 +131,88 @@ pub fn log_of(variant: u8, size: u64) -> Arc<MemTagLog> {
     log
 }
 
-/// The operator's own copy of the log, replaceable to model a tampered or rewritten history.
-pub struct SwapLog(Mutex<Arc<MemTagLog>>);
+/// The chain's anchor record as the operator sees it through the `Anchor` port (D-s5-l5c-1): one chain of
+/// anchors per program, `publish` enforces what the LogAnchor contract enforces (nonce = latest + 1, size
+/// strictly greater, at least two signatures), `latest` can be switched off to model an unreachable chain.
+pub struct FakeChain {
+    latest: Mutex<Option<SignedAnchor>>,
+    down: AtomicBool,
+    reads: AtomicU64,
+}
+
+impl FakeChain {
+    pub fn new() -> Arc<FakeChain> {
+        Arc::new(FakeChain {
+            latest: Mutex::new(None),
+            down: AtomicBool::new(false),
+            reads: AtomicU64::new(0),
+        })
+    }
+    pub fn set_down(&self, down: bool) {
+        self.down.store(down, Ordering::SeqCst);
+    }
+    /// How often an operator asked the chain for the latest anchor.
+    pub fn reads(&self) -> u64 {
+        self.reads.load(Ordering::SeqCst)
+    }
+    pub fn latest_nonce(&self) -> u64 {
+        self.latest
+            .lock()
+            .expect("lock")
+            .as_ref()
+            .map_or(0, |a| a.nonce)
+    }
+    /// Somebody publishes an anchor (as the contract would accept it): `epoch`, `size`, `root`, `nonce`.
+    pub fn publish_raw(&self, epoch: u32, size: u64, root: &[u8; 32], nonce: u64) {
+        let signature = |n: u8| AnchorSignature {
+            signer: [n; 20],
+            signature: [n; 65],
+        };
+        self.publish(&SignedAnchor {
+            program_id: program(),
+            epoch: KeyEpoch::new(epoch),
+            size: TreeSize::new(size),
+            root: MerkleRoot::from_bytes(*root),
+            nonce,
+            signatures: vec![signature(1), signature(2)],
+        })
+        .expect("the contract accepts the anchor");
+    }
+}
+
+impl Anchor for FakeChain {
+    fn publish(&self, a: &SignedAnchor) -> Result<TxRef, PortError> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err(PortError::Unavailable);
+        }
+        let mut latest = self.latest.lock().expect("lock");
+        let (last_nonce, last_size) = latest.as_ref().map_or((0, 0), |l| (l.nonce, l.size.get()));
+        if a.nonce != last_nonce + 1 || a.size.get() <= last_size || a.signatures.len() < 2 {
+            return Err(PortError::Integrity);
+        }
+        *latest = Some(a.clone());
+        Ok(TxRef("0x00".to_string()))
+    }
+    fn latest(&self, p: &ProgramId) -> Result<Option<SignedAnchor>, PortError> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        if self.down.load(Ordering::SeqCst) {
+            return Err(PortError::Unavailable);
+        }
+        assert_eq!(p, &program(), "only the test program is asked for");
+        Ok(self.latest.lock().expect("lock").clone())
+    }
+}
+
+/// The operator's own copy of the log, replaceable to model a tampered or rewritten history, and the chain
+/// the operators read.
+pub struct SwapLog(Mutex<Arc<MemTagLog>>, Arc<FakeChain>);
 
 impl SwapLog {
     pub fn new(variant: u8, size: u64) -> Arc<SwapLog> {
-        Arc::new(SwapLog(Mutex::new(log_of(variant, size))))
+        Arc::new(SwapLog(Mutex::new(log_of(variant, size)), FakeChain::new()))
+    }
+    pub fn chain(&self) -> Arc<FakeChain> {
+        self.1.clone()
     }
     pub fn replace(&self, variant: u8, size: u64) {
         *self.0.lock().expect("lock") = log_of(variant, size);
@@ -251,18 +331,32 @@ pub fn state_path(label: &str) -> PathBuf {
     dir.join("anchor-state")
 }
 
-pub fn open(log: &Arc<SwapLog>, path: &std::path::Path) -> Result<AnchorSigner, PortError> {
+pub fn open_with(
+    log: &Arc<SwapLog>,
+    path: &std::path::Path,
+    key: &str,
+) -> Result<AnchorSigner, PortError> {
     AnchorSigner::open(
         CHAIN_ID,
         CONTRACT,
-        AnchorKey::from_hex(KEY_1).expect("key"),
+        AnchorKey::from_hex(key).expect("key"),
         log.clone(),
+        log.chain(),
         path,
     )
 }
 
+pub fn open(log: &Arc<SwapLog>, path: &std::path::Path) -> Result<AnchorSigner, PortError> {
+    open_with(log, path, KEY_1)
+}
+
 pub fn operator_over(log: &Arc<SwapLog>, path: &std::path::Path) -> TestOperator {
     plain_operator().with_anchor_signer(open(log, path).expect("open signer"))
+}
+
+/// An operator with the anchor key `key` (KEY_1 to KEY_3).
+pub fn operator_keyed(log: &Arc<SwapLog>, path: &std::path::Path, key: &str) -> TestOperator {
+    plain_operator().with_anchor_signer(open_with(log, path, key).expect("open signer"))
 }
 
 pub fn plain() -> TestOperator {
@@ -285,9 +379,28 @@ pub fn post(op: &TestOperator, body: &[u8]) -> HttpResponse {
     handle(op, "POST", "/v1/operator/anchor-sign", body)
 }
 
-/// Asks to sign the log's own root at `size` with `nonce` (program and epoch correct).
-pub fn propose(op: &TestOperator, log: &SwapLog, size: u64, nonce: u64) -> HttpResponse {
+/// Asks to sign the log's own root at `size` with `nonce` (program and epoch correct) and does not publish
+/// the answer: a proposal whose anchor never reaches the chain (the publish failed, or too few signed).
+pub fn propose_unpublished(
+    op: &TestOperator,
+    log: &SwapLog,
+    size: u64,
+    nonce: u64,
+) -> HttpResponse {
     post(op, &request(&program(), 1, size, &log.root(size), nonce))
+}
+
+/// Like [`propose_unpublished`], but a signed answer is published on the fake chain at once, as the
+/// application does when at least two operators answered: the chain then holds (size, root, nonce).
+pub fn propose(op: &TestOperator, log: &SwapLog, size: u64, nonce: u64) -> HttpResponse {
+    let r = propose_unpublished(op, log, size, nonce);
+    if r.status == 200 {
+        let chain = log.chain();
+        if chain.latest_nonce() + 1 == nonce {
+            chain.publish_raw(1, size, &log.root(size), nonce);
+        }
+    }
+    r
 }
 
 pub fn json_of(r: &HttpResponse) -> Value {

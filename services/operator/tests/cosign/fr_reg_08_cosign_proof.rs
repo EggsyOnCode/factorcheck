@@ -79,6 +79,7 @@ fn faulty_operator(size: u64, label: &str) -> (Arc<Faulty>, TestOperator) {
         CONTRACT,
         factorcheck_operator::AnchorKey::from_hex(KEY_1).expect("key"),
         log.clone(),
+        log.inner.chain(),
         &state_path(label),
     )
     .expect("signer");
@@ -95,6 +96,8 @@ fn fr_reg_08_cosign_signs_only_when_the_consistency_proof_from_the_previous_anch
         &root3,
         1,
     );
+    // the anchor of nonce 1 reaches the chain (D-s5-l5c-1: nonce = chain latest + 1)
+    log.inner.chain().publish_raw(1, 3, &root3, 1);
     log.inner.grow_to(1, 9);
     let root9 = log.inner.root(9);
     log.mode.store(BAD_PROOF, Ordering::SeqCst);
@@ -118,6 +121,8 @@ fn fr_reg_08_cosign_a_log_that_cannot_serve_proofs_is_unavailable_and_recovers()
         &root3,
         1,
     );
+    // the anchor of nonce 1 reaches the chain (D-s5-l5c-1: nonce = chain latest + 1)
+    log.inner.chain().publish_raw(1, 3, &root3, 1);
     log.inner.grow_to(1, 5);
     let root5 = log.inner.root(5);
     log.mode.store(DOWN, Ordering::SeqCst);

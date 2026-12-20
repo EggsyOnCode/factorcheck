@@ -70,6 +70,9 @@ The breakdown also gives `tag_derivation_per_invoice_nanos` (from a separate run
 
 ## Result: the reconciliation number is above its 2x limit
 
+The user accepted this as a documented limit of this version (D-57). The budget and the limit are unchanged, so
+`make bench` still reports FAIL and exits non-zero for this number.
+
 At full scale one run of 100 000 purchases takes 463.3 s against a 10 s budget and a 20 s limit: a FAIL, about
 23 times the limit. Nothing was loosened, shrunk or hidden; `make bench` exits non-zero. The earlier split
 measurement (10 supplier runs of 10 000 summed) gave 441.6 s and 330.7 s under different machine load. The

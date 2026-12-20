@@ -64,7 +64,8 @@ The 13 scenarios are shorter than the 30-day audit delay, so audits could not ca
 [comparison report](docs/report.md) explains this, the two frauds FactorCheck missed, and where it does no better.
 
 Three of the four speed targets are met. Reconciling 100 000 purchases is not: it takes about 8 minutes against a
-10-second target. See [the benchmarks](docs/bench.md).
+10-second target. This is accepted as a known limit of this version ([D-57](docs/decisions.md)); see
+[the benchmarks](docs/bench.md).
 
 ## Try it
 
@@ -114,7 +115,7 @@ cd contracts && forge test    # Solidity tests
 | 0 to 3 | Interfaces, domain core, contract, evidence sources, zkTLS, operators, simulated enclave | Done |
 | 4 | Composed node, HTTP API, scenario harness, 13 end-to-end golden scenarios | Done |
 | 5 | On-chain anchoring with operator co-signing, on a local Anvil chain | Done |
-| 6 | Comparison with three baseline approaches, benchmarks | Done, except the reconciliation speed target |
+| 6 | Comparison with three baseline approaches, benchmarks | Done. Reconciliation speed is a documented limit |
 | 7 | Real AWS Nitro Enclave | Not started |
 
 ## Known limits
@@ -127,8 +128,8 @@ cd contracts && forge test    # Solidity tests
 - The log and other state are kept in memory and are lost on restart.
 - The three operators run inside one process. Real independence needs separate deployments.
 - Nothing has been deployed to a public chain.
-- A JSON portal proof shows field names and values, but not which page they came from. Portals that list several
-  invoices on one page are not safe as top-grade evidence.
+- A JSON portal proof shows field names and values, but not which page they came from. Portals whose pages list
+  several invoices must not be configured as top-grade evidence (D-56).
 
 [docs/trust-assumptions.md](docs/trust-assumptions.md) has the details.
 
@@ -156,3 +157,7 @@ cd contracts && forge test    # Solidity tests
 - [HTTP API](docs/api.md) and [wire formats](docs/wire)
 
 The project was first called *Assay*, and some older documents still use that name.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
